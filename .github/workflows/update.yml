@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# one update at a time: overlapping runs would race on the same branch
+concurrency:
+  group: site-update
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -21,12 +26,29 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Fetch latest alerts
+      - name: Fetch latest alerts (Babamul/BOOM)
         env:
-          KOWALSKI_USERNAME: ${{ secrets.KOWALSKI_USERNAME }}
-          KOWALSKI_PASSWORD: ${{ secrets.KOWALSKI_PASSWORD }}
-          KOWALSKI_HOST: ${{ secrets.KOWALSKI_HOST }}
+          BOOM_USERNAME: ${{ secrets.BOOM_USERNAME }}
+          BOOM_PASSWORD: ${{ secrets.BOOM_PASSWORD }}
         run: python scripts/fetch_alerts.py
+
+      # Daily ATLAS update: only the epochs after each file's last MJD are requested. Optional: a failure
+      # (missing secret, server queue, time budget) keeps the committed ATLAS data and does not stop the update.
+      - name: Update ATLAS light curves (incremental)
+        id: atlas
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          ATLASFORCED_SECRET_KEY: ${{ secrets.ATLASFORCED_SECRET_KEY }}
+        run: python scripts/process_atlas.py --incremental --max-minutes 45
+
+      # A failed ATLAS run may leave some raw files and processed outputs updated and others not. Restore the
+      # committed ATLAS data so the site and the repository stay consistent with each other.
+      - name: Discard a partial ATLAS update
+        if: steps.atlas.outcome != 'success'
+        run: |
+          git checkout -- data/atlas data/atlas_raw data/atlas_ref || true
+          git clean -fdq -- data/atlas data/atlas_raw || true
 
       - name: Process forced photometry
         run: python scripts/process_forcedphot.py

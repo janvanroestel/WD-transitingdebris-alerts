@@ -14,9 +14,14 @@ import pandas as pd
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FP_DIR = os.path.join(BASE_DIR, "data", "forcedphot")
 ALERTS_DIR = os.path.join(BASE_DIR, "data", "alerts")
+ATLAS_DIR = os.path.join(BASE_DIR, "data", "atlas")
+LSST_DIR = os.path.join(BASE_DIR, "data", "alerts_lsst")  # Vera Rubin (LSST) light curves from BOOM
+AHS_DIR = os.path.join(BASE_DIR, "data", "ahs")          # paper fits
+AHS_AUTO_DIR = os.path.join(BASE_DIR, "data", "ahs_auto")  # automatic approximate fits
 OBJECT_GROUPS = [
     ("new", "van Roestel et al. 2026", os.path.join(BASE_DIR, "objects_new.csv")),
     ("known", "Other debris systems", os.path.join(BASE_DIR, "objects_known.csv")),
+    ("candidates", "Candidates (van Roestel et al. in prep.)", os.path.join(BASE_DIR, "objects_candidates.csv")),
 ]
 OUTPUT_DIR = os.path.join(BASE_DIR, "docs")
 
@@ -29,15 +34,71 @@ def load_json(path):
 
 
 def slim_data(data):
-    """Keep only mjd, mag, mag_unc, filter. Convert JD to MJD, round to 7 decimals."""
+    """Keep mjd, mag, mag_unc, filter (and flux, flux_unc when stored). Convert JD to MJD."""
     if not data or not data.get("jd"):
         return data
-    return {
+    out = {
         "mjd": [round(j - 2400000.5, 7) for j in data["jd"]],
         "mag": data["mag"],
         "mag_unc": data["mag_unc"],
         "filter": data["filter"],
     }
+    if "flux" in data:
+        out["flux"] = data["flux"]
+        out["flux_unc"] = data["flux_unc"]
+    return out
+
+
+def slim_atlas(data):
+    """ATLAS nightly total flux: mjd, mag (null where flux <= 0), flux in site units, per band."""
+    if not data or not data.get("jd"):
+        return None
+    return {
+        "mjd": [round(j - 2400000.5, 7) for j in data["jd"]],
+        "mag": data["mag"],
+        "mag_unc": data["mag_unc"],
+        "filter": data["filter"],
+        "flux": data["flux"],
+        "flux_unc": data["flux_unc"],
+    }
+
+
+def ahs_fit_html(ahs: dict) -> str:
+    """Collapsible table of the model fit: the paper's AHS fit (median and 68 % interval), or an automatic
+    one-dip fit flagged as approximate."""
+    if ahs.get("auto"):
+        rows = "".join(
+            f'<tr><td>{k}</td><td>{dp["t0"][0]:.1f}</td><td>{dp["tau_in_d"][0]:.1f}</td>'
+            f'<td>{dp["tau_eg_d"][0]:.1f}</td><td>{100 * dp["d"][0]:.0f} %</td></tr>'
+            for k, dp in enumerate(ahs["dips"], 1))
+        n = ahs["n_dips"]
+        title = "one-dip" if n == 1 else f"{n}-dip (two AHS components)" if n == 2 else f"{n}-dip"
+        return (
+            f'<details class="ahs-fit"><summary>Model: automatic {title} fit (approximate, not reviewed)</summary>'
+            '<table><tr><th>dip</th><th>t0 (MJD)</th><th>&tau;<sub>in</sub> (d)</th><th>&tau;<sub>eg</sub> (d)</th>'
+            '<th>depth (d)</th></tr>' + rows + '</table>'
+            f'<p class="ahs-note">Fitted to all filters together, each normalised to its own median. '
+            f'&chi;<sup>2</sup>/N = {ahs["chi2_red"]:.2f}, &Delta;&chi;<sup>2</sup> = {ahs["dchi2"]:.0f} against a flat '
+            f'line, {ahs["dip_points"]} points in the dips. Only the dips listed are modelled; '
+            f'depth = d is the fractional drop at t0.</p></details>'
+        )
+    rows = []
+    for k, dp in enumerate(ahs["dips"], 1):
+        def fmt(v: list, nd: int) -> str:
+            return f"{v[0]:.{nd}f} [{v[1]:.{nd}f}, {v[2]:.{nd}f}]"
+        depth = 100 * (1 - min(ahs["shape_med"]))
+        rows.append(
+            f"<tr><td>{k}</td><td>{fmt(dp['t0'], 1)}</td>"
+            f"<td>{fmt(dp['tau_in_d'], 1)}</td><td>{fmt(dp['tau_eg_d'], 1)}</td>"
+            f"<td>{depth:.0f} %</td></tr>"
+        )
+    return (
+        '<details class="ahs-fit"><summary>AHS fit (van Roestel et al. 2026): model in the plot, parameters below</summary>'
+        '<table><tr><th>dip</th><th>t0 (MJD)</th><th>&tau;<sub>in</sub> (d)</th><th>&tau;<sub>eg</sub> (d)</th>'
+        '<th>depth</th></tr>' + "".join(rows) + '</table>'
+        '<p class="ahs-note">Median and 68&nbsp;% interval over the posterior samples. Depth is the minimum of the '
+        'median model. The model is drawn at each series\' out-of-event flux level.</p></details>'
+    )
 
 
 def main():
@@ -58,12 +119,22 @@ def main():
             fp = load_json(os.path.join(FP_DIR, f"{name}.json"))
             alert_key = ztf_id if (ztf_id and ztf_id != "-") else name
             alerts = load_json(os.path.join(ALERTS_DIR, f"{alert_key}.json"))
+            atlas = load_json(os.path.join(ATLAS_DIR, f"{name}.json"))
+            lsst_raw = load_json(os.path.join(LSST_DIR, f"{alert_key}.json"))
+            lsst = slim_data(lsst_raw)
+            ahs = load_json(os.path.join(AHS_DIR, f"{name}.json"))
+            if ahs is None:
+                ahs = load_json(os.path.join(AHS_AUTO_DIR, f"{name}.json"))
 
             fp = slim_data(fp)
             alerts = slim_data(alerts)
+            atlas = slim_atlas(atlas)
 
             fp_last_jd = max(fp["mjd"]) if fp and fp.get("mjd") else None
-            alert_last_jd = max(alerts["mjd"]) if alerts and alerts.get("mjd") else None
+            # alert epochs for the summary: ZTF alert detections plus Rubin alert detections (MJD)
+            alert_mjd = list(alerts["mjd"]) if alerts and alerts.get("mjd") else []
+            alert_mjd += list(lsst_raw.get("alert_mjd", [])) if lsst_raw else []
+            alert_last_jd = max(alert_mjd) if alert_mjd else None
 
             all_data.append({
                 "name": name,
@@ -73,7 +144,11 @@ def main():
                 "group": group_id,
                 "fp": fp,
                 "alerts": alerts,
+                "atlas": atlas,
+                "lsst": lsst,
+                "ahs": ahs,
                 "fp_last_jd": fp_last_jd,
+                "alert_mjd": alert_mjd,
                 "alert_last_jd": alert_last_jd,
             })
             plot_idx += 1
@@ -93,13 +168,12 @@ def main():
     # Build recent alerts summary
     recent_alerts = []
     for i, obj in enumerate(all_data):
-        alerts = obj.get("alerts")
-        if not alerts or not alerts.get("mjd"):
+        if not obj.get("alert_mjd"):
             continue
-        recent_mjds = [m for m in alerts["mjd"] if m >= cutoff_mjd]
+        recent_mjds = [m for m in obj["alert_mjd"] if m >= cutoff_mjd]
         if not recent_mjds:
             continue
-        last_mjd = max(alerts["mjd"])
+        last_mjd = max(obj["alert_mjd"])
         days_ago = now_mjd - last_mjd
         if days_ago < 1:
             time_str = f"{days_ago * 24:.0f}h ago"
@@ -149,7 +223,9 @@ def main():
             f'<a href="{simbad_url}" target="_blank" rel="noopener">{obj["name"]}</a>'
             f'{f" <span>{subtitle}</span>" if subtitle else ""}'
             f'</div>'
-            f'<div id="plot-{i}"></div></div>'
+            f'<div id="plot-{i}"></div>'
+            f'{ahs_fit_html(obj["ahs"]) if obj.get("ahs") else ""}'
+            f'</div>'
         )
 
     html = f"""<!DOCTYPE html>
@@ -348,7 +424,7 @@ def main():
 </head>
 <body>
     <h1>White Dwarf Debris Monitor</h1>
-    <p class="subtitle">ZTF forced photometry and alert light curves for white dwarfs with transiting debris. ZTF Alerts last queried: {now}. </p>
+    <p class="subtitle">ZTF and Rubin (LSST) forced photometry and alert light curves for white dwarfs with transiting debris. Alerts last queried: {now}. </p>
     
     <p class="subtitle">Notes:
     <ul style="margin:4px 0 4px 20px; text-align:left; display:inline-block;">
@@ -375,25 +451,41 @@ def main():
             <button class="toggle-btn" data-snr="true">Remove low SNR</button>
             <button class="toggle-btn" data-snr="false">Show all</button>
         </div>
+        <div class="toggle-group" id="bin-toggle">
+            <button class="toggle-btn active" data-bin="false">All points</button>
+            <button class="toggle-btn" data-bin="true">Binned only</button>
+        </div>
         <button class="theme-btn" id="theme-btn" aria-label="Toggle dark mode">Dark</button>
     </div>
 
     {"".join(plot_divs)}
 
     <div class="footer">
-        Data from the Zwicky Transient Facility (ZTF). Circles: forced photometry. Crosses: alerts.
+        Data from the Zwicky Transient Facility (ZTF), ATLAS and the Vera C. Rubin Observatory (LSST), via Babamul. Circles: ZTF forced photometry.
+        Crosses: ZTF alerts. Diamonds: ATLAS nightly total flux (difference photometry + SED reference).
+        Squares: Vera C. Rubin (LSST) alerts and forced photometry, total flux.
     </div>
 
 <script>
 const DATA = {json.dumps(all_data)};
 
-const FILTER_COLORS = {{"ZTF_g": "#2ca02c", "ZTF_r": "#d62728", "ZTF_i": "#ff7f0e"}};
-const FILTER_LABELS = {{"ZTF_g": "g", "ZTF_r": "r", "ZTF_i": "i"}};
-const FILTERS = ["ZTF_g", "ZTF_r", "ZTF_i"];
+const FILTER_COLORS = {{"ZTF_g": "#2ca02c", "ZTF_r": "#d62728", "ZTF_i": "#ff7f0e",
+                        "ATLAS_c": "#17becf", "ATLAS_o": "#8c564b",
+                        "LSST_u": "#7b3294", "LSST_g": "#2b83ba", "LSST_r": "#1a9641",
+                        "LSST_i": "#fdae61", "LSST_z": "#d7191c", "LSST_y": "#5e4fa2"}};
+const FILTER_LABELS = {{"ZTF_g": "g", "ZTF_r": "r", "ZTF_i": "i", "ATLAS_c": "c", "ATLAS_o": "o",
+                       "LSST_u": "u", "LSST_g": "g", "LSST_r": "r", "LSST_i": "i", "LSST_z": "z", "LSST_y": "y"}};
+const FILTERS = ["ZTF_g", "ZTF_r", "ZTF_i", "ATLAS_c", "ATLAS_o", "LSST_u", "LSST_g", "LSST_r", "LSST_i", "LSST_z", "LSST_y"];
 
 let currentMode = "norm_flux";
 let filterSNR = false;
+let binnedOnly = false;
 let currentGroup = "{groups_with_data[0][0] if groups_with_data else "new"}";
+
+function hexToRgba(hex, a) {{
+    const n = parseInt(hex.slice(1), 16);
+    return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+}}
 
 function median(arr) {{
     if (arr.length === 0) return 1;
@@ -411,12 +503,48 @@ function mjdToDateStr(mjd) {{
 const LN10x04 = 0.4 * Math.LN10;
 function enrichSource(src) {{
     if (!src || !src.mjd || src.mjd.length === 0 || src._enriched) return;
-    src.flux = src.mag.map(m => Math.pow(10, -0.4 * m));
-    src.flux_unc = src.mag.map((m, i) => LN10x04 * src.flux[i] * src.mag_unc[i]);
+    if (!src.flux) {{
+        src.flux = src.mag.map(m => Math.pow(10, -0.4 * m));
+        src.flux_unc = src.mag.map((m, i) => LN10x04 * src.flux[i] * src.mag_unc[i]);
+    }}
     src.date = src.mjd.map(mjdToDateStr);
     src._enriched = true;
 }}
-DATA.forEach(d => {{ enrichSource(d.fp); enrichSource(d.alerts); }});
+DATA.forEach(d => {{ enrichSource(d.fp); enrichSource(d.alerts); enrichSource(d.atlas); enrichSource(d.lsst); }});
+
+// Nightly weighted means per filter, in flux space (inverse-variance weights); magnitudes follow from flux.
+// Cached on the source object, so toggling is cheap after the first render.
+function binSource(src) {{
+    if (!src || !src.mjd || src.mjd.length === 0) return src;
+    if (src._binned) return src._binned;
+    const groups = {{}};
+    for (let i = 0; i < src.mjd.length; i++) {{
+        // Observing night: boundary at 16:00 UT (daytime at Palomar and Haleakala), so one night is one bin
+        const key = src.filter[i] + "|" + Math.floor(src.mjd[i] - 2 / 3);
+        (groups[key] = groups[key] || []).push(i);
+    }}
+    const out = {{mjd: [], flux: [], flux_unc: [], mag: [], mag_unc: [], filter: [], date: []}};
+    for (const key of Object.keys(groups)) {{
+        const idx = groups[key];
+        let sw = 0, swf = 0, mjdSum = 0, n = 0;
+        for (const i of idx) {{
+            const w = 1 / (src.flux_unc[i] * src.flux_unc[i]);
+            if (!isFinite(w)) continue;
+            sw += w; swf += w * src.flux[i]; mjdSum += src.mjd[i]; n += 1;
+        }}
+        if (sw === 0) continue;
+        const f = swf / sw, fu = Math.sqrt(1 / sw), mjd = mjdSum / n;
+        out.mjd.push(mjd);
+        out.flux.push(f);
+        out.flux_unc.push(fu);
+        out.mag.push(f > 0 ? -2.5 * Math.log10(f) : null);
+        out.mag_unc.push(f > 0 ? 1.0857 * fu / f : null);
+        out.filter.push(key.split("|")[0]);
+        out.date.push(mjdToDateStr(mjd));
+    }}
+    src._binned = out;
+    return out;
+}}
 
 function getTraces(objData, mode) {{
     const traces = [];
@@ -431,38 +559,38 @@ function getTraces(objData, mode) {{
             for (let i = 0; i < objData.fp.filter.length; i++) {{
                 if (objData.fp.filter[i] === filt) {{
                     fluxVals.push(objData.fp.flux[i]);
-                    magVals.push(objData.fp.mag[i]);
+                    if (objData.fp.mag[i] !== null) magVals.push(objData.fp.mag[i]);
                 }}
             }}
-            fpFluxMedians[filt] = median(fluxVals);
-            fpMagMedians[filt] = median(magVals);
+            // Only filters with forced photometry get a reference median; others fall back to their own
+            if (fluxVals.length > 0) {{
+                fpFluxMedians[filt] = median(fluxVals);
+                fpMagMedians[filt] = median(magVals);
+            }}
         }}
     }}
 
-    function addTraces(src, srcLabel, symbol, size, applySnrFilter) {{
+    function addTraces(src, srcLabel, symbol, size) {{
         if (!src || !src.mjd || src.mjd.length === 0) return;
+        const magMode = mode === "mag" || mode === "norm_mag";
         for (const filt of FILTERS) {{
-            let idx = [];
+            // Every point of this series and filter. Thresholds and normalisation baselines use this set,
+            // so they do not depend on the view (mode) or on which points a display filter removes.
+            const all = [];
             for (let i = 0; i < src.filter.length; i++) {{
-                if (src.filter[i] === filt) idx.push(i);
+                if (src.filter[i] === filt) all.push(i);
             }}
-            if (idx.length === 0) continue;
+            if (all.length === 0) continue;
 
-            // Filter low SNR: remove points with unc > 0.2 * median(value) in current mode
-            if (filterSNR && applySnrFilter) {{
-                let vals, uncs;
-                if (mode === "mag" || mode === "norm_mag") {{
-                    vals = idx.map(i => src.mag[i]);
-                    uncs = idx.map(i => src.mag_unc[i]);
-                }} else {{
-                    vals = idx.map(i => src.flux[i]);
-                    uncs = idx.map(i => src.flux_unc[i]);
-                }}
-                const medVal = median(vals);
-                const threshold = 0.2 * Math.abs(medVal);
-                idx = idx.filter((_, j) => uncs[j] <= threshold);
-                if (idx.length === 0) continue;
+            // Low-SNR cut: drop points whose flux uncertainty exceeds 20 % of the median flux of the series.
+            let idx = all;
+            if (filterSNR) {{
+                const typFlux = median(all.map(i => src.flux[i]));
+                idx = idx.filter(i => src.flux_unc[i] <= 0.2 * typFlux);
             }}
+            // Magnitude views skip points without a magnitude (non-positive flux)
+            if (magMode) idx = idx.filter(i => src.mag[i] !== null);
+            if (idx.length === 0) continue;
 
             const x = idx.map(i => src.mjd[i]);
             const dates = idx.map(i => src.date[i]);
@@ -473,7 +601,7 @@ function getTraces(objData, mode) {{
                 err = idx.map(i => src.mag_unc[i]);
                 hoverTpl = "%{{customdata}}<br>mag=%{{y:.2f}} \u00b1 %{{error_y.array:.2f}}<extra></extra>";
             }} else if (mode === "norm_mag") {{
-                const med = fpMagMedians[filt] || median(idx.map(i => src.mag[i]));
+                const med = fpMagMedians[filt] || median(all.filter(i => src.mag[i] !== null).map(i => src.mag[i]));
                 y = idx.map(i => src.mag[i] - med);
                 err = idx.map(i => src.mag_unc[i]);
                 hoverTpl = "%{{customdata}}<br>\u0394mag=%{{y:.3f}} \u00b1 %{{error_y.array:.3f}}<extra></extra>";
@@ -483,7 +611,7 @@ function getTraces(objData, mode) {{
                 hoverTpl = "%{{customdata}}<br>flux=%{{y:.4e}} \u00b1 %{{error_y.array:.2e}}<extra></extra>";
             }} else {{
                 // norm_flux
-                const med = fpFluxMedians[filt] || median(idx.map(i => src.flux[i]));
+                const med = fpFluxMedians[filt] || median(all.map(i => src.flux[i]));
                 y = idx.map(i => src.flux[i] / med);
                 err = idx.map(i => src.flux_unc[i] / med);
                 hoverTpl = "%{{customdata}}<br>norm flux=%{{y:.3f}} \u00b1 %{{error_y.array:.3f}}<extra></extra>";
@@ -503,8 +631,70 @@ function getTraces(objData, mode) {{
         }}
     }}
 
-    addTraces(objData.fp, "Forced phot", "circle", 3, true);
-    addTraces(objData.alerts, "Alerts", "x", 7, false);
+    // Normalisation medians always come from the unbinned forced photometry, so toggling bins does not rescale
+    const fpShown = binnedOnly ? binSource(objData.fp) : objData.fp;
+    const alertsShown = binnedOnly ? binSource(objData.alerts) : objData.alerts;
+    addTraces(fpShown, "Forced phot", "circle", 3);
+    addTraces(alertsShown, "Alerts", "x", 7);
+    addTraces(objData.atlas, "ATLAS", "diamond", 5);
+    addTraces(binnedOnly ? binSource(objData.lsst) : objData.lsst, "Rubin", "square", 5);
+
+    // AHS model of the paper: median curve with a 68 % band, drawn per series at its out-of-event flux level,
+    // then transformed exactly like the data of the current view
+    // One model for the object (all filters assumed to behave alike). The shape is in normalised units;
+    // the flux and magnitude views use one baseline for the whole object: the median flux of all points.
+    function allFluxOf(o) {{
+        const v = [];
+        for (const src of [o.fp, o.atlas, o.lsst]) {{
+            if (src && src.flux) {{
+                for (const f of src.flux) v.push(f);
+            }}
+        }}
+        return v;
+    }}
+
+    function addModel() {{
+        const ahs = objData.ahs;
+        if (!ahs) return;
+        // The shape is 1 outside the event. Out-of-event flux of every series, and the normalisation the data use
+        // (median per filter), give the level the shape must be scaled to in each view.
+        const oot = [];
+        const ratios = [];
+        for (const src of [objData.fp, objData.atlas, objData.lsst]) {{
+            if (!src || !src.flux) continue;
+            for (const filt of FILTERS) {{
+                const all = [];
+                const outs = [];
+                for (let i = 0; i < src.filter.length; i++) {{
+                    if (src.filter[i] !== filt) continue;
+                    all.push(src.flux[i]);
+                    if (src.mjd[i] < ahs.event[0] || src.mjd[i] > ahs.event[1]) outs.push(src.flux[i]);
+                }}
+                if (all.length === 0) continue;
+                for (const f of outs) oot.push(f);
+                const norm = fpFluxMedians[filt] || median(all);
+                if (outs.length >= 3 && norm > 0) ratios.push(median(outs) / norm);
+            }}
+        }}
+        const rho = ratios.length ? median(ratios) : 1;   // normalised views: out-of-event level of the data
+        const B = oot.length ? median(oot) : median(allFluxOf(objData));   // flux and magnitude views
+        const toView = (shp) => ahs.mjd.map((t, k) => {{
+            if (mode === "norm_flux") return rho * shp[k];
+            if (mode === "norm_mag") return -2.5 * Math.log10(rho * shp[k]);
+            const f = B * shp[k];
+            if (mode === "flux") return f;
+            return -2.5 * Math.log10(f);
+        }});
+        const grey = "rgb(128,128,128)";
+        traces.push({{x: ahs.mjd, y: toView(ahs.shape_lo), mode: "lines", line: {{width: 0}},
+                     hoverinfo: "skip", showlegend: false, type: "scatter"}});
+        traces.push({{x: ahs.mjd, y: toView(ahs.shape_hi), mode: "lines", line: {{width: 0}},
+                     fill: "tonexty", fillcolor: "rgba(128,128,128,0.25)",
+                     hoverinfo: "skip", showlegend: false, type: "scatter"}});
+        traces.push({{x: ahs.mjd, y: toView(ahs.shape_med), mode: "lines", line: {{color: grey, width: 2}},
+                     name: ahs.auto ? "Model (approx.)" : "Model (AHS)", hoverinfo: "skip", type: "scatter"}});
+    }}
+    addModel();
 
     // Anchor trace for the secondary (date) x-axis. Without a trace bound to
     // x2, Plotly will not draw the overlaying axis even with matches:"x".
@@ -571,7 +761,7 @@ function getLayout(objData, mode) {{
     // Pre-compute initial date ticks from the data MJD range so the secondary
     // axis renders with visible labels before plotly_relayout fires.
     let initR0 = null, initR1 = null;
-    for (const src of [objData.fp, objData.alerts]) {{
+    for (const src of [objData.fp, objData.alerts, objData.atlas, objData.lsst]) {{
         if (!src || !src.mjd || src.mjd.length === 0) continue;
         for (const m of src.mjd) {{
             if (initR0 === null || m < initR0) initR0 = m;
@@ -651,7 +841,7 @@ const _renderedKey = new Map();   // plotIdx -> last key it was rendered with
 function _currentKey() {{
     const theme = document.documentElement.getAttribute("data-theme") || "light";
     const mobile = window.matchMedia("(max-width: 720px)").matches;
-    return [currentMode, filterSNR, currentGroup, theme, mobile].join("|");
+    return [currentMode, filterSNR, binnedOnly, currentGroup, theme, mobile].join("|");
 }}
 
 function renderPlot(i) {{
@@ -728,6 +918,17 @@ document.getElementById("mode-toggle").addEventListener("click", function(e) {{
     renderAll();
 }});
 
+document.getElementById("bin-toggle").addEventListener("click", function(e) {{
+    const btn = e.target.closest(".toggle-btn");
+    if (!btn) return;
+    const val = btn.dataset.bin === "true";
+    if (val === binnedOnly) return;
+    binnedOnly = val;
+    document.querySelectorAll("#bin-toggle .toggle-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderAll();
+}});
+
 document.getElementById("snr-toggle").addEventListener("click", function(e) {{
     const btn = e.target.closest(".toggle-btn");
     if (!btn) return;
@@ -768,6 +969,7 @@ document.querySelectorAll(".alert-link").forEach(link => {{
             const parts = [
                 "mode=" + encodeURIComponent(currentMode),
                 "snr=" + (filterSNR ? "true" : "false"),
+                "bin=" + (binnedOnly ? "true" : "false"),
                 "group=" + encodeURIComponent(currentGroup),
                 "obj=" + encodeURIComponent(objName),
             ];
@@ -841,8 +1043,12 @@ function writeHash() {{
     const parts = [
         "mode=" + encodeURIComponent(currentMode),
         "snr=" + (filterSNR ? "true" : "false"),
+        "bin=" + (binnedOnly ? "true" : "false"),
         "group=" + encodeURIComponent(currentGroup),
     ];
+    // keep a focused object (set by a shared link) when only the view controls change
+    const focused = parseHash().obj;
+    if (focused) parts.push("obj=" + encodeURIComponent(focused));
     const newHash = "#" + parts.join("&");
     if (window.location.hash !== newHash) {{
         history.replaceState(null, "", newHash);
@@ -854,6 +1060,8 @@ function applyHashState() {{
     if (p.mode && VALID_MODES.has(p.mode)) currentMode = p.mode;
     if (p.snr === "true") filterSNR = true;
     else if (p.snr === "false") filterSNR = false;
+    if (p.bin === "true") binnedOnly = true;
+    else if (p.bin === "false") binnedOnly = false;
     if (p.group && VALID_GROUPS.has(p.group)) currentGroup = p.group;
 
     // Sync button active states
@@ -862,6 +1070,9 @@ function applyHashState() {{
     }});
     document.querySelectorAll("#snr-toggle .toggle-btn").forEach(b => {{
         b.classList.toggle("active", (b.dataset.snr === "true") === filterSNR);
+    }});
+    document.querySelectorAll("#bin-toggle .toggle-btn").forEach(b => {{
+        b.classList.toggle("active", (b.dataset.bin === "true") === binnedOnly);
     }});
     document.querySelectorAll("#group-tabs .tab-btn").forEach(b => {{
         b.classList.toggle("active", b.dataset.group === currentGroup);

@@ -1,0 +1,48 @@
+{
+ "name": "ZTFJ1944-2451",
+ "gaia_id": 6767530215408688384,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 66.423,
+   "err_uJy": 0.413,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 62.144,
+   "err_uJy": 0.468,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 54.11,
+   "err_uJy": 0.548,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 41.153,
+   "err_uJy": 1.612,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 44.619,
+   "err_uJy": 6.485,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 64.398,
+   "err_uJy": 1.957
+  },
+  "o": {
+   "flux_uJy": 57.133,
+   "err_uJy": 1.751
+  }
+ }
+}

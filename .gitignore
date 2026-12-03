@@ -1,3 +1,11 @@
 __pycache__/
 *.pyc
 .env
+
+# secrets / local caches (never commit)
+*token*
+login*.txt
+secrets*.json
+.env.*
+/atlas_raw/
+*.tmp

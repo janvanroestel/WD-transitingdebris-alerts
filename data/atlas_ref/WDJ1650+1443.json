@@ -1,0 +1,48 @@
+{
+ "name": "WDJ1650+1443",
+ "gaia_id": 4461588765542688768,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 107.389,
+   "err_uJy": 0.999,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 98.039,
+   "err_uJy": 0.738,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 87.418,
+   "err_uJy": 1.44,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 76.623,
+   "err_uJy": 0.67,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 74.624,
+   "err_uJy": 3.778,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 103.089,
+   "err_uJy": 3.154
+  },
+  "o": {
+   "flux_uJy": 92.088,
+   "err_uJy": 2.879
+  }
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "name": "WD1237+5937",
+ "gaia_id": 1578454838386128384,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 26.681,
+   "err_uJy": 0.746,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 32.581,
+   "err_uJy": 0.44,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 33.785,
+   "err_uJy": 0.789,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 33.33,
+   "err_uJy": 0.951,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 30.527,
+   "err_uJy": 3.68,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 29.295,
+   "err_uJy": 0.98
+  },
+  "o": {
+   "flux_uJy": 32.896,
+   "err_uJy": 1.085
+  }
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "name": "WDJ1013-0427",
+ "gaia_id": 3780094656734582528,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 206.747,
+   "err_uJy": 1.009,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 155.611,
+   "err_uJy": 0.643,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 119.124,
+   "err_uJy": 0.715,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 97.526,
+   "err_uJy": 0.909,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 86.115,
+   "err_uJy": 1.845,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 183.617,
+   "err_uJy": 5.541
+  },
+  "o": {
+   "flux_uJy": 137.282,
+   "err_uJy": 4.146
+  }
+ }
+}

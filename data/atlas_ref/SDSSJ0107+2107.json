@@ -1,0 +1,48 @@
+{
+ "name": "SDSSJ0107+2107",
+ "gaia_id": 2790417540424293120,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 73.661,
+   "err_uJy": 2.14,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 84.256,
+   "err_uJy": 0.771,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 78.357,
+   "err_uJy": 1.956,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 75.474,
+   "err_uJy": 2.582,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 75.914,
+   "err_uJy": 3.937,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 78.21,
+   "err_uJy": 2.607
+  },
+  "o": {
+   "flux_uJy": 80.459,
+   "err_uJy": 2.633
+  }
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "name": "ZTFJ0139+5245",
+ "gaia_id": 407197396840413696,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 146.96,
+   "err_uJy": 1.822,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 145.613,
+   "err_uJy": 1.471,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 133.463,
+   "err_uJy": 1.449,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 121.194,
+   "err_uJy": 1.757,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 112.171,
+   "err_uJy": 2.832,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 146.149,
+   "err_uJy": 4.538
+  },
+  "o": {
+   "flux_uJy": 138.375,
+   "err_uJy": 4.278
+  }
+ }
+}

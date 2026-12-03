@@ -1,0 +1,42 @@
+{
+ "name": "WD1054-226",
+ "gaia_id": 3549471753507182592,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 6170.0,
+   "flux_uJy": 1475.434,
+   "err_uJy": 1.125,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 1408.769,
+   "err_uJy": 4.784,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 1306.411,
+   "err_uJy": 8.268,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 1266.601,
+   "err_uJy": 6.038,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 1474.23,
+   "err_uJy": 44.241
+  },
+  "o": {
+   "flux_uJy": 1432.601,
+   "err_uJy": 43.048
+  }
+ }
+}

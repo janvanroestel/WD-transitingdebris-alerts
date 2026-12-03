@@ -32,8 +32,9 @@ jobs:
           BOOM_PASSWORD: ${{ secrets.BOOM_PASSWORD }}
         run: python scripts/fetch_alerts.py
 
-      # Daily ATLAS update: only the epochs after each file's last MJD are requested. Optional: a failure
-      # (missing secret, server queue, time budget) keeps the committed ATLAS data and does not stop the update.
+      # Daily ATLAS update: per target only the epochs since its last successful query, and only if it was
+      # observable by an ATLAS unit since then (not behind the Sun); new targets get their full history.
+      # Optional: a failure (missing secret, server queue, time budget) keeps the committed ATLAS data.
       - name: Update ATLAS light curves (incremental)
         id: atlas
         continue-on-error: true
@@ -48,7 +49,7 @@ jobs:
         if: steps.atlas.outcome != 'success'
         run: |
           git checkout -- data/atlas data/atlas_raw data/atlas_ref || true
-          git clean -fdq -- data/atlas data/atlas_raw || true
+          git clean -fdq -- data/atlas data/atlas_raw data/atlas_ref || true
 
       - name: Process forced photometry
         run: python scripts/process_forcedphot.py

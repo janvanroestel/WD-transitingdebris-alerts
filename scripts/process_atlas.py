@@ -7,14 +7,20 @@ ATLAS c / o band. F_ref is predicted from the star's SED (Pan-STARRS1 DR2 grizy,
 other archival photometry when PS1 does not cover the position) averaged over the
 ATLAS band, and cached with its provenance in data/atlas_ref/{name}.json.
 
-Run locally (ATLAS is not queried in the daily CI job):
+Usage:
 
-    python scripts/process_atlas.py --fetch          # queue/poll ATLAS jobs, then process
+    python scripts/process_atlas.py --incremental    # daily (CI): only new, observable epochs, then process
+    python scripts/process_atlas.py --fetch          # queue/poll full-history ATLAS jobs, then process
     python scripts/process_atlas.py                  # process cached raw files only
     python scripts/process_atlas.py --names WD1145+017 --refresh-ref
 
-Credentials: env var ATLASFORCED_SECRET_KEY only (never stored). Raw server files
-are cached in atlas_raw/ (git-ignored); only the processed JSON is committed.
+The incremental update requests, per target, only the epochs after its last successful query (minus a
+short overlap), and only if the target was observable from an ATLAS unit since then (night at the site
+and above airmass 2), so targets behind the Sun are not queried. Targets without a raw file get one
+full-history request. The last query per target is kept in atlas_raw/query_state.json.
+
+Credentials: env var ATLASFORCED_SECRET_KEY only (never stored). Raw server files are committed in
+atlas_raw/ (the incremental update needs the history).
 
 Outputs data/atlas/{name}.json: nightly-binned total flux per band (flux in uJy and in
 the site's flux unit, mag null for non-positive flux) plus the reference provenance.
@@ -46,6 +52,22 @@ RAW_DIR = os.path.join(BASE_DIR, "data", "atlas_raw")   # committed: incremental
 REF_DIR = os.path.join(BASE_DIR, "data", "atlas_ref")
 OUT_DIR = os.path.join(BASE_DIR, "data", "atlas")
 ASTROMETRY_PATH = os.path.join(REF_DIR, "astrometry.json")
+STATE_PATH = os.path.join(RAW_DIR, "query_state.json")   # last successful query (MJD) per target
+
+# Incremental update / observability
+OVERLAP_DAYS = 2.0         # re-request this much before the last query (late reductions)
+MIN_REQUERY_DAYS = 0.5     # no new request within this time of the last successful one
+# ATLAS units: (latitude, east longitude) in deg
+ATLAS_SITES: dict[str, tuple[float, float]] = {
+    "HKO (Haleakala)": (20.7075, -156.2571),
+    "MLO (Mauna Loa)": (19.5363, -155.5765),
+    "CHL (El Sauce)": (-30.4710, -70.7650),
+    "STH (Sutherland)": (-32.3800, 20.8100),
+    "TDO (Teide)": (28.3000, -16.5100),
+}
+SUN_ALT_MAX = -12.0        # deg: the site is in (nautical-astronomical) night
+TARGET_ALT_MIN = 30.0      # deg: airmass <= 2
+OBS_STEP_DAYS = 15.0 / 1440.0
 
 # Quality cuts (as in the paper analysis)
 MAX_CHIN = 3.0
@@ -276,9 +298,57 @@ def _check_task(task_url: str) -> tuple[bool, str | None]:
 PENDING_PATH = os.path.join(RAW_DIR, "pending_tasks.json")
 
 
-def collect(jobs: list[dict], deadline: float) -> list[dict]:
-    """Poll the jobs in rounds until all finish or the deadline passes; merge each finished result.
-    Returns the jobs still unfinished (to be collected on the next run)."""
+def mjd_now() -> float:
+    return time.time() / 86400.0 + 40587.0
+
+
+def _altitude(lat_deg: float, lst_rad: np.ndarray, ra_rad: np.ndarray | float,
+              dec_rad: np.ndarray | float) -> np.ndarray:
+    """Altitude [deg] for latitude, local sidereal time and RA/Dec (all vectorised)."""
+    lat = np.deg2rad(lat_deg)
+    sin_alt = np.sin(lat) * np.sin(dec_rad) + np.cos(lat) * np.cos(dec_rad) * np.cos(lst_rad - ra_rad)
+    return np.rad2deg(np.arcsin(np.clip(sin_alt, -1.0, 1.0)))
+
+
+def observable_hours(ra_deg: float, dec_deg: float, mjd0: float, mjd1: float) -> float:
+    """Hours in [mjd0, mjd1] (15-min grid, at most the last 400 d) during which the target is above
+    TARGET_ALT_MIN while the Sun is below SUN_ALT_MAX at one or more ATLAS units."""
+    from astropy.coordinates import get_sun
+    from astropy.time import Time
+
+    mjd0 = max(mjd0, mjd1 - 400.0)
+    if mjd1 <= mjd0:
+        return 0.0
+    t = np.arange(mjd0, mjd1, OBS_STEP_DAYS)
+    sun = get_sun(Time(t, format="mjd"))
+    sun_ra, sun_dec = sun.ra.rad, sun.dec.rad
+    gmst = np.deg2rad((280.46061837 + 360.98564736629 * (t - 51544.5)) % 360.0)
+    ra, dec = np.deg2rad(ra_deg), np.deg2rad(dec_deg)
+    ok = np.zeros(t.size, dtype=bool)
+    for lat, lon in ATLAS_SITES.values():
+        lst = gmst + np.deg2rad(lon)
+        ok |= (_altitude(lat, lst, sun_ra, sun_dec) < SUN_ALT_MAX) & (_altitude(lat, lst, ra, dec) > TARGET_ALT_MIN)
+    return float(ok.sum() * OBS_STEP_DAYS * 24.0)
+
+
+def load_state() -> dict[str, dict]:
+    if not os.path.exists(STATE_PATH):
+        return {}
+    with open(STATE_PATH) as f:
+        return json.load(f)
+
+
+def save_state(state: dict[str, dict]) -> None:
+    tmp = STATE_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(dict(sorted(state.items())), f, indent=1)
+        f.write("\n")
+    os.replace(tmp, STATE_PATH)
+
+
+def collect(jobs: list[dict], deadline: float, state: dict[str, dict]) -> list[dict]:
+    """Poll the jobs in rounds until all finish or the deadline passes; merge each finished result and record
+    its submission time as the target's last successful query. Returns the jobs still unfinished."""
     remaining = list(jobs)
     while remaining and time.time() < deadline:
         still = []
@@ -290,6 +360,8 @@ def collect(jobs: list[dict], deadline: float) -> list[dict]:
                 log.warning("%s: no valid result", j["name"])
             else:
                 log.info("%s: %d new epochs merged", j["name"], merge_raw(j["path"], text))
+                if j.get("submitted_mjd") is not None:
+                    state[j["name"]] = {"last_query_mjd": round(float(j["submitted_mjd"]), 5)}
         remaining = still
         if remaining:
             time.sleep(max(0.0, min(POLL_S, deadline - time.time())))
@@ -306,32 +378,60 @@ def load_pending() -> list[dict]:
 def save_pending(jobs: list[dict]) -> None:
     tmp = PENDING_PATH + ".tmp"
     with open(tmp, "w") as f:
-        json.dump([{k: j[k] for k in ("name", "path", "url")} for j in jobs], f, indent=1)
+        json.dump([{k: j.get(k) for k in ("name", "path", "url", "submitted_mjd")} for j in jobs], f, indent=1)
     os.replace(tmp, PENDING_PATH)
 
 
+def plan_request(name: str, astro: dict, state: dict[str, dict], now: float) -> tuple[float | None, str]:
+    """(mjd_min of the request or None to skip it, reason). A target without a raw file gets the full history;
+    otherwise the window starts at the later of its last epoch and its last successful query, minus
+    OVERLAP_DAYS, and is requested only if the target was observable by ATLAS in that window."""
+    path = os.path.join(RAW_DIR, f"{name}_diff.txt")
+    if not os.path.exists(path):
+        return MJD_MIN, "new target: full history"
+    last_epoch = float(read_raw(path)["MJD"].max())
+    last_query = state.get(name, {}).get("last_query_mjd")
+    if last_query is not None and now - last_query < MIN_REQUERY_DAYS:
+        return None, f"queried {24 * (now - last_query):.1f} h ago"
+    since = max(last_epoch, last_query if last_query is not None else -np.inf)
+    hours = observable_hours(astro["ra"], astro["dec"], since, now)
+    if hours <= 0.0:
+        return None, f"not observable by ATLAS since MJD {since:.1f} (Sun)"
+    return since - OVERLAP_DAYS, f"{hours:.1f} h observable since MJD {since:.1f}"
+
+
 def update_incremental(names: list[str], astrometry: dict[str, dict], max_minutes: float) -> None:
-    """Daily update. Jobs left unfinished by an earlier run are collected first; then each target with a raw
-    file gets one request for the epochs after its last stored MJD (minus a 2-day overlap). Nothing is
-    submitted once the budget is nearly spent, and unfinished jobs are saved for the next run."""
+    """Daily update. Jobs left unfinished by an earlier run are collected first; then each target gets at most
+    one request (plan_request): only new epochs, only when it was observable. Nothing is submitted once the
+    budget is nearly spent, and unfinished jobs are saved for the next run."""
     deadline = time.time() + max_minutes * 60.0
-    jobs = [j for j in load_pending() if os.path.exists(j["path"])]
+    os.makedirs(RAW_DIR, exist_ok=True)
+    state = load_state()
+    jobs = [j for j in load_pending() if os.path.exists(j["path"]) or j["name"] in names]
     pending_names = {j["name"] for j in jobs}
+    n_skip = 0
     for name in names:
-        path = os.path.join(RAW_DIR, f"{name}_diff.txt")
-        if name in pending_names or not os.path.exists(path):
+        if name in pending_names:
+            continue
+        now = mjd_now()
+        mjd_min, why = plan_request(name, astrometry[name], state, now)
+        if mjd_min is None:
+            log.info("%-16s skipped: %s", name, why)
+            n_skip += 1
             continue
         if time.time() > deadline - 120:
             log.warning("%s: no time left to submit; kept as is", name)
             continue
-        last = float(read_raw(path)["MJD"].max())
-        url = submit(astrometry[name], mjd_min=last - 2.0, deadline=deadline)
+        url = submit(astrometry[name], mjd_min=mjd_min, deadline=deadline)
         if url is None:
             log.warning("%s: submission skipped (time budget)", name)
             continue
-        jobs.append({"name": name, "path": path, "url": url})
-        log.info("queued incremental %s (from MJD %.1f)", name, last - 2.0)
-    remaining = collect(jobs, deadline)
+        jobs.append({"name": name, "path": os.path.join(RAW_DIR, f"{name}_diff.txt"), "url": url,
+                     "submitted_mjd": now})
+        log.info("%-16s queued from MJD %.1f (%s)", name, mjd_min, why)
+    log.info("ATLAS: %d job(s) to collect, %d target(s) skipped", len(jobs), n_skip)
+    remaining = collect(jobs, deadline, state)
+    save_state(state)
     save_pending(remaining)
     if remaining:
         log.warning("%d job(s) not finished; saved for the next run", len(remaining))
@@ -508,7 +608,7 @@ def main() -> None:
     ap.add_argument("--refresh-ref", action="store_true", help="recompute reference fluxes")
     ap.add_argument("--refresh-astrometry", action="store_true")
     ap.add_argument("--incremental", action="store_true",
-                    help="daily update: query only new epochs for targets with a raw file, then process")
+                    help="daily update: query only new, observable epochs (new targets: full history), then process")
     ap.add_argument("--max-minutes", type=float, default=45.0, help="time budget of the incremental update")
     ap.add_argument("--names", nargs="+", help="restrict to these object names")
     args = ap.parse_args()

@@ -4,6 +4,8 @@ Data is embedded as JSON; plots are built client-side with Plotly.js
 to support toggling between flux/mag and normalized/raw views.
 """
 
+from __future__ import annotations
+
 import os
 import json
 import datetime
@@ -101,6 +103,42 @@ def ahs_fit_html(ahs: dict) -> str:
     )
 
 
+STATUS_PATH = os.path.join(BASE_DIR, "data", "update_status.json")
+STALE_HOURS = 48  # the daily job runs at 06:00 UTC; GitHub may delay scheduled runs by several hours
+STATUS_SOURCES = [  # (key in update_status.json, label, queried automatically)
+    ("ztf_alerts", "ZTF alerts (BOOM)", True),
+    ("rubin_alerts", "Rubin alerts (BOOM)", True),
+    ("atlas", "ATLAS", True),
+    ("ztf_fps", "ZTF forced photometry", False),
+]
+
+
+def mjd_to_date(mjd: float | None) -> str:
+    if mjd is None:
+        return "none"
+    return (datetime.datetime(1858, 11, 17) + timedelta(days=float(mjd))).strftime("%Y-%m-%d")
+
+
+def status_html(built_utc: str) -> str:
+    """Status bar: when the site was built and each source last updated. Ages and the stale (red) state are
+    computed in the visitor's browser, so a page that is no longer rebuilt still shows that it is stale."""
+    status = load_json(STATUS_PATH) or {}
+    items = [f'<span class="st-item">Site built <span class="st-age" data-ts="{built_utc}" '
+             f'data-max-h="{STALE_HOURS}">{built_utc}</span></span>']
+    for key, label, auto in STATUS_SOURCES:
+        e = status.get(key, {})
+        newest = f"newest point {mjd_to_date(e.get('newest_epoch_mjd'))}"
+        if not auto:
+            items.append(f'<span class="st-item">{label}: {newest} (updated manually)</span>')
+        elif e.get("last_success_utc"):
+            ts = e["last_success_utc"]
+            items.append(f'<span class="st-item">{label}: queried <span class="st-age" data-ts="{ts}" '
+                         f'data-max-h="{STALE_HOURS}">{ts}</span>, {newest}</span>')
+        else:
+            items.append(f'<span class="st-item st-stale">{label}: no successful query recorded</span>')
+    return '<div class="status-bar" id="status-bar">' + " &middot; ".join(items) + "</div>"
+
+
 def main():
     all_data = []
     plot_idx = 0
@@ -160,6 +198,7 @@ def main():
             groups_with_data.append((group_id, group_label))
 
     now = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+    status_bar = status_html(datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"))
     now_mjd = (datetime.datetime.utcnow() - datetime.datetime(1858, 11, 17)).days \
               + (datetime.datetime.utcnow() - datetime.datetime.utcnow().replace(
                   hour=0, minute=0, second=0, microsecond=0)).total_seconds() / 86400
@@ -370,6 +409,14 @@ def main():
             color: var(--fg4);
             margin-left: 10px;
         }}
+        .status-bar {{
+            font-size: 12px;
+            color: var(--fg3);
+            margin: -4px 0 10px;
+            line-height: 1.6;
+        }}
+        .status-bar .st-item {{ white-space: nowrap; }}
+        .status-bar .st-stale, .status-bar .st-stale .st-age {{ color: #d62728; font-weight: 600; }}
         .recent-alerts {{
             margin-bottom: 24px;
         }}
@@ -424,7 +471,8 @@ def main():
 </head>
 <body>
     <h1>White Dwarf Debris Monitor</h1>
-    <p class="subtitle">ZTF and Rubin (LSST) forced photometry and alert light curves for white dwarfs with transiting debris. Alerts last queried: {now}. </p>
+    <p class="subtitle">ZTF and Rubin (LSST) forced photometry and alert light curves for white dwarfs with transiting debris.</p>
+    {status_bar}
     
     <p class="subtitle">Notes:
     <ul style="margin:4px 0 4px 20px; text-align:left; display:inline-block;">
@@ -993,6 +1041,21 @@ document.querySelectorAll(".alert-link").forEach(link => {{
         else requestAnimationFrame(doScroll);
     }});
 }});
+
+// Data status: age of each update, red when older than data-max-h hours
+(function() {{
+    document.querySelectorAll("#status-bar .st-age").forEach(function(el) {{
+        const t = Date.parse(el.dataset.ts);
+        if (isNaN(t)) return;
+        const h = (Date.now() - t) / 3.6e6;
+        const age = h < 1 ? "<1 h ago" : (h < 48 ? Math.round(h) + " h ago" : (h / 24).toFixed(0) + " d ago");
+        el.textContent = el.dataset.ts.slice(0, 16).replace("T", " ") + " UTC (" + age + ")";
+        if (h > parseFloat(el.dataset.maxH)) {{
+            el.parentElement.classList.add("st-stale");
+            el.textContent += " \u2013 stale";
+        }}
+    }});
+}})();
 
 // Dark mode toggle (persisted in localStorage)
 const themeBtn = document.getElementById("theme-btn");

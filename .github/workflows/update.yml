@@ -54,6 +54,10 @@ jobs:
       - name: Process forced photometry
         run: python scripts/process_forcedphot.py
 
+      # Automatic dip fits on the updated data (same normalisation as the site, normalise.py)
+      - name: Automatic fits
+        run: python scripts/fit_ahs_auto.py
+
       - name: Build site
         run: python scripts/build_site.py
 

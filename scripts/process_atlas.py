@@ -80,6 +80,10 @@ ATLAS_TOPHAT = {"c": (4200.0, 6500.0), "o": (5600.0, 8200.0)}
 PS1_BANDS = {"g": 4810.0, "r": 6170.0, "i": 7520.0, "z": 8660.0, "y": 9620.0}
 SED_LAM_RANGE = (3500.0, 10000.0)
 REF_REL_FLOOR = 0.03  # systematic floor on the SED-predicted reference flux
+# Reference calibration against ZTF forced photometry: ATLAS band -> (ZTF filter, PS1 band of the colour term)
+FP_DIR = os.path.join(BASE_DIR, "data", "forcedphot")
+ZTF_PARTNER = {"o": ("ZTF_r", "r"), "c": ("ZTF_g", "g")}
+MIN_CAL_NIGHTS = 10
 # Site flux unit is 10^(-0.4 * AB mag); 1 uJy is AB 23.9
 UJY_TO_SITE_FLUX = 10 ** (-0.4 * 23.9)
 # Fallback photometry tables (dossier output) for positions outside PS1
@@ -533,6 +537,54 @@ def get_reference(name: str, astro: dict, refresh: bool) -> dict:
 
 
 # --------------------------------------------------------------------------- processing
+def ztf_nightly(name: str) -> dict[str, pd.Series]:
+    """Nightly median ZTF forced-photometry total flux [uJy] per filter, indexed by observing night
+    (floor(MJD - 2/3), the 16:00 UT boundary of bin_nightly)."""
+    path = os.path.join(FP_DIR, f"{name}.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path) as f:
+        d = json.load(f)
+    if not d.get("jd"):
+        return {}
+    z = pd.DataFrame({"night": np.floor(np.array(d["jd"]) - 2400000.5 - 2.0 / 3.0),
+                      "flux": np.array(d["flux"], float) / UJY_TO_SITE_FLUX, "filter": d["filter"]})
+    return {f: g.groupby("night")["flux"].median() for f, g in z.groupby("filter")}
+
+
+def calibrate_reference(name: str, binned: pd.DataFrame, ref: dict, bands: list[str]) -> dict[str, dict]:
+    """Reference flux per band from simultaneous ZTF forced photometry. The SED (PS1) reference assumes the star
+    had its PS1-epoch brightness in the ATLAS template, which fails for strongly variable stars and then scales
+    every dip wrongly. Instead, on nights with both, the ATLAS total flux must equal the ZTF flux times the
+    quiescent colour ratio (ATLAS band / PS1 band from the SED): F_ref = median(k * F_ZTF - F_diff).
+    Bands with fewer than MIN_CAL_NIGHTS shared nights keep the SED reference."""
+    ztf = ztf_nightly(name)
+    sed = {p["band"]: p["flux_uJy"] for p in ref.get("sed_points", [])}
+    out = {}
+    for b in bands:
+        zf, ps1 = ZTF_PARTNER[b]
+        sed_ref = ref["bands"][b]["flux_uJy"]
+        entry = {"flux_uJy": sed_ref, "err_uJy": ref["bands"][b]["err_uJy"], "method": "SED", "n_nights": 0}
+        if zf in ztf and sed.get(ps1, 0) > 0:
+            k = sed_ref / sed[ps1]
+            a = binned[binned["band"] == b]
+            night = np.floor(a["mjd"].to_numpy() - 2.0 / 3.0)
+            zt = ztf[zf].reindex(night).to_numpy()
+            ok = np.isfinite(zt)
+            if ok.sum() >= MIN_CAL_NIGHTS:
+                off = k * zt[ok] - a["diff_uJy"].to_numpy()[ok]
+                med = float(np.median(off))
+                err = float(1.4826 * np.median(np.abs(off - med)) / np.sqrt(ok.sum()))
+                if med > 0:
+                    entry = {"flux_uJy": round(med, 3), "err_uJy": round(float(np.hypot(err, 0.01 * med)), 3),
+                             "method": f"ZTF {zf[-1]} (colour {k:.3f})", "n_nights": int(ok.sum()),
+                             "sed_flux_uJy": sed_ref}
+        out[b] = entry
+        log.info("%-16s ATLAS %s reference %.1f uJy (%s, %d nights; SED %.1f)", name, b, entry["flux_uJy"],
+                 entry["method"], entry["n_nights"], sed_ref)
+    return out
+
+
 MAX_ERR_FACTOR = 50.0  # drop epochs whose error or |flux| is far beyond the file's typical error (bad subtractions)
 
 
@@ -577,10 +629,14 @@ def process_target(name: str, ref: dict, override: dict) -> dict | None:
     bands = override.get("atlas_bands", ["c", "o"])
     df = clean(read_raw(raw_path))
     df = df[df["F"].isin(bands)].copy()
-    df["flux"] = df["uJy"] + df["F"].map({b: ref["bands"][b]["flux_uJy"] for b in bands})
-    binned = bin_nightly(df)
-    # total-flux error = binned difference error combined with the SED reference error (shared calibration)
-    ref_err = binned["band"].map({b: ref["bands"][b]["err_uJy"] for b in bands}).to_numpy(float)
+    # bin the difference fluxes, then add the reference flux (calibrated against ZTF where possible)
+    df["flux"] = df["uJy"]
+    binned = bin_nightly(df).rename(columns={"flux_uJy": "diff_uJy"})
+    cal = calibrate_reference(name, binned, ref, bands)
+    result["reference"]["calibration"] = cal
+    binned["flux_uJy"] = binned["diff_uJy"] + binned["band"].map({b: cal[b]["flux_uJy"] for b in bands})
+    # total-flux error = binned difference error combined with the reference error (shared calibration)
+    ref_err = binned["band"].map({b: cal[b]["err_uJy"] for b in bands}).to_numpy(float)
     flux = binned["flux_uJy"].to_numpy()
     unc = np.hypot(binned["flux_unc_uJy"].to_numpy(), ref_err)
     pos = flux > 0

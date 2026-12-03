@@ -1,9 +1,12 @@
 {
- "_doc": "Per-target overrides. ztf_magnr: fixed g/r/i reference mags (nearest ref source is a contaminating neighbour). ztf_procstatus: accepted ZTF FPS procstatus codes (default [0]). atlas_bands: ATLAS bands to use (default c and o). Source: WD_debris/paper2 paper_analysis/scripts/common.py. gaia_id: Gaia DR3 source used for ATLAS astrometry",
+ "_doc": "Per-target overrides. ztf_magnr: fixed g/r/i reference mags (nearest ref source is a contaminating neighbour). ztf_procstatus: accepted ZTF FPS procstatus codes (default [0]). atlas_bands: ATLAS bands to use (default c and o). Source: WD_debris/paper2 paper_analysis/scripts/common.py. gaia_id: Gaia DR3 source used for ATLAS astrometry auto_fit_dips: 2 for a two-component automatic fit. baseline_exclude: list of [mjd0, mjd1] windows left out of the normalisation baseline (normalise.py).",
  "WDJ1013-0427": {
   "ztf_procstatus": [
    0,
    56
   ]
+ },
+ "ZTFJ2327+0019": {
+  "auto_fit_dips": 2
  }
 }

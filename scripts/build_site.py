@@ -13,6 +13,9 @@ from datetime import timedelta
 from urllib.parse import quote
 import pandas as pd
 
+import normalise as NORM
+from common import load_overrides
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FP_DIR = os.path.join(BASE_DIR, "data", "forcedphot")
 ALERTS_DIR = os.path.join(BASE_DIR, "data", "alerts")
@@ -139,7 +142,15 @@ def status_html(built_utc: str) -> str:
     return '<div class="status-bar" id="status-bar">' + " &middot; ".join(items) + "</div>"
 
 
+def norm_factors(name: str, lsst_key: str, fit: dict | None, override: dict) -> dict[str, float]:
+    """Baseline flux per series ("src|filter") from normalise.py, the same normalisation as the fits."""
+    series = NORM.load_series(name, lsst_key=lsst_key)
+    base = NORM.baselines(series, fit, override.get("baseline_exclude"))
+    return {f"{src}|{filt}": b["flux"] for (src, filt), b in base.items() if b["flux"] > 0}
+
+
 def main():
+    overrides = load_overrides()
     all_data = []
     plot_idx = 0
     for group_id, group_label, csv_path in OBJECT_GROUPS:
@@ -164,6 +175,7 @@ def main():
             if ahs is None:
                 ahs = load_json(os.path.join(AHS_AUTO_DIR, f"{name}.json"))
 
+            norm = norm_factors(name, alert_key, ahs, overrides.get(name, {}))
             fp = slim_data(fp)
             alerts = slim_data(alerts)
             atlas = slim_atlas(atlas)
@@ -185,6 +197,7 @@ def main():
                 "atlas": atlas,
                 "lsst": lsst,
                 "ahs": ahs,
+                "norm": norm,
                 "fp_last_jd": fp_last_jd,
                 "alert_mjd": alert_mjd,
                 "alert_last_jd": alert_last_jd,
@@ -510,7 +523,7 @@ def main():
 
     <div class="footer">
         Data from the Zwicky Transient Facility (ZTF), ATLAS and the Vera C. Rubin Observatory (LSST), via Babamul. Circles: ZTF forced photometry.
-        Crosses: ZTF alerts. Diamonds: ATLAS nightly total flux (difference photometry + SED reference).
+        Crosses: ZTF alerts. Diamonds: ATLAS nightly total flux (difference photometry + reference flux, calibrated against simultaneous ZTF forced photometry where possible).
         Squares: Vera C. Rubin (LSST) alerts and forced photometry, total flux.
     </div>
 
@@ -618,7 +631,15 @@ function getTraces(objData, mode) {{
         }}
     }}
 
-    function addTraces(src, srcLabel, symbol, size) {{
+    // Quiescent baseline flux per series (normalise.py): out-of-event median over the common ZTF/ATLAS span.
+    // Alerts have no flux; they use the forced-photometry baseline of their filter.
+    function baseFlux(key, filt) {{
+        const n = objData.norm || {{}};
+        const b = n[(key === "alerts" ? "fp" : key) + "|" + filt];
+        return (b && b > 0) ? b : null;
+    }}
+
+    function addTraces(src, srcLabel, symbol, size, key) {{
         if (!src || !src.mjd || src.mjd.length === 0) return;
         const magMode = mode === "mag" || mode === "norm_mag";
         for (const filt of FILTERS) {{
@@ -649,7 +670,9 @@ function getTraces(objData, mode) {{
                 err = idx.map(i => src.mag_unc[i]);
                 hoverTpl = "%{{customdata}}<br>mag=%{{y:.2f}} \u00b1 %{{error_y.array:.2f}}<extra></extra>";
             }} else if (mode === "norm_mag") {{
-                const med = fpMagMedians[filt] || median(all.filter(i => src.mag[i] !== null).map(i => src.mag[i]));
+                const B = baseFlux(key, filt);
+                const med = B ? -2.5 * Math.log10(B)
+                    : (fpMagMedians[filt] || median(all.filter(i => src.mag[i] !== null).map(i => src.mag[i])));
                 y = idx.map(i => src.mag[i] - med);
                 err = idx.map(i => src.mag_unc[i]);
                 hoverTpl = "%{{customdata}}<br>\u0394mag=%{{y:.3f}} \u00b1 %{{error_y.array:.3f}}<extra></extra>";
@@ -659,7 +682,7 @@ function getTraces(objData, mode) {{
                 hoverTpl = "%{{customdata}}<br>flux=%{{y:.4e}} \u00b1 %{{error_y.array:.2e}}<extra></extra>";
             }} else {{
                 // norm_flux
-                const med = fpFluxMedians[filt] || median(all.map(i => src.flux[i]));
+                const med = baseFlux(key, filt) || fpFluxMedians[filt] || median(all.map(i => src.flux[i]));
                 y = idx.map(i => src.flux[i] / med);
                 err = idx.map(i => src.flux_unc[i] / med);
                 hoverTpl = "%{{customdata}}<br>norm flux=%{{y:.3f}} \u00b1 %{{error_y.array:.3f}}<extra></extra>";
@@ -682,10 +705,10 @@ function getTraces(objData, mode) {{
     // Normalisation medians always come from the unbinned forced photometry, so toggling bins does not rescale
     const fpShown = binnedOnly ? binSource(objData.fp) : objData.fp;
     const alertsShown = binnedOnly ? binSource(objData.alerts) : objData.alerts;
-    addTraces(fpShown, "Forced phot", "circle", 3);
-    addTraces(alertsShown, "Alerts", "x", 7);
-    addTraces(objData.atlas, "ATLAS", "diamond", 5);
-    addTraces(binnedOnly ? binSource(objData.lsst) : objData.lsst, "Rubin", "square", 5);
+    addTraces(fpShown, "Forced phot", "circle", 3, "fp");
+    addTraces(alertsShown, "Alerts", "x", 7, "alerts");
+    addTraces(objData.atlas, "ATLAS", "diamond", 5, "atlas");
+    addTraces(binnedOnly ? binSource(objData.lsst) : objData.lsst, "Rubin", "square", 5, "lsst");
 
     // AHS model of the paper: median curve with a 68 % band, drawn per series at its out-of-event flux level,
     // then transformed exactly like the data of the current view
@@ -724,7 +747,8 @@ function getTraces(objData, mode) {{
                 if (outs.length >= 3 && norm > 0) ratios.push(median(outs) / norm);
             }}
         }}
-        const rho = ratios.length ? median(ratios) : 1;   // normalised views: out-of-event level of the data
+        // normalised views: data and fit use the same quiescent baselines (normalise.py), so the shape is drawn at 1
+        const rho = objData.norm && Object.keys(objData.norm).length ? 1 : (ratios.length ? median(ratios) : 1);
         const B = oot.length ? median(oot) : median(allFluxOf(objData));   // flux and magnitude views
         const toView = (shp) => ahs.mjd.map((t, k) => {{
             if (mode === "norm_flux") return rho * shp[k];

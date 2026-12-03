@@ -1,11 +1,15 @@
 """
-Automatic single-dip AHS fits for the website objects that have no paper fit.
+Automatic AHS fits for the website objects that have no paper fit.
 
-All filters and surveys are treated alike: each series (survey + filter) is divided by its own median, so
-out-of-event flux is 1, and one model 1 - 2d / (exp((t-t0)/tau_eg) + exp(-(t-t0)/tau_in)) is fitted to all
-points together. A grid search over t0 and the timescales is refined by least squares. A fit is kept only if
+All filters and surveys are treated alike: each series (survey + filter) is divided by its quiescent baseline
+(normalise.py, the same normalisation the website uses), so out-of-event flux is 1, and one model
+1 - 2d / (exp((t-t0)/tau_eg) + exp(-(t-t0)/tau_in)) is fitted to all points together (ingress timescale
+tau_in before t0, egress tau_eg after it). The baselines depend on which points are out of event, so the fit is
+done twice: with baselines from all points, then with baselines from the first fit's out-of-event points.
+A grid search over t0 and the timescales is refined by least squares. A fit is kept only if
 it beats a flat line clearly (delta chi2 > 4 ln N + 10), the model describes the data (reduced chi2 <= 2.5),
 the dip is between 5 % and 95 % deep, its timescales are inside the fit bounds, and at least 10 points lie in the dip. Results are approximate and are flagged as such on the website.
+Targets with "auto_fit_dips": 2 in data/target_overrides.json get a two-component fit instead.
 
 Output: data/ahs_auto/<name>.json (same layout as the paper fits, with "auto": true).
 Run: python scripts/fit_ahs_auto.py
@@ -20,7 +24,8 @@ import os
 import numpy as np
 from scipy.optimize import least_squares
 
-from common import BASE_DIR, load_objects
+import normalise as NORM
+from common import BASE_DIR, load_objects, load_overrides
 
 log = logging.getLogger("fit_ahs_auto")
 
@@ -38,35 +43,26 @@ MIN_FLUX = 0.02    # model flux (normalised) must stay positive, with a small ma
 TAU_BOUNDS = (0.2, 2000.0)
 
 
-def load_series(name: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """All series of one object, each normalised to its own median: (mjd, y, dy)."""
-    mjd, y, dy = [], [], []
-    for path in (os.path.join(FP_DIR, f"{name}.json"), os.path.join(ATLAS_DIR, f"{name}.json")):
-        if not os.path.exists(path):
-            continue
-        with open(path) as f:
-            d = json.load(f)
-        if not d.get("jd"):
-            continue
-        if "flux" in d:
-            flux, unc = np.array(d["flux"], float), np.array(d["flux_unc"], float)
-        else:  # alert-style: total flux from magnitudes
-            flux = 10 ** (-0.4 * np.array(d["mag"], float))
-            unc = 0.4 * np.log(10) * flux * np.array(d["mag_unc"], float)
-        t = np.array(d["jd"], float) - 2400000.5
-        filt = np.array(d["filter"])
-        for f_ in np.unique(filt):
-            s = filt == f_
-            med = np.median(flux[s])
-            if s.sum() < MIN_POINTS or not np.isfinite(med) or med <= 0:
-                continue
-            ok = s & np.isfinite(flux) & np.isfinite(unc) & (unc > 0)
-            mjd.append(t[ok])
-            y.append(flux[ok] / med)
-            dy.append(unc[ok] / med)
-    if not mjd:
-        return np.array([]), np.array([]), np.array([])
-    return np.concatenate(mjd), np.concatenate(y), np.concatenate(dy)
+def load_series(name: str, fit: dict | None = None, exclude: list | None = None
+                ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """ZTF forced photometry and ATLAS series of one object (each with >= MIN_POINTS points), divided by their
+    baselines (normalise.baselines, using the out-of-event points of fit if given): (mjd, y, dy)."""
+    series = [x for x in NORM.load_series(name) if x["mjd"].size >= MIN_POINTS]
+    return NORM.normalised(series, NORM.baselines(series, fit, exclude))
+
+
+def shape_file(t: np.ndarray, shape_fn) -> dict:
+    """Model on a grid, in the layout normalise.out_of_event reads."""
+    grid = np.linspace(t.min(), t.max(), N_GRID)
+    return {"mjd": grid.tolist(), "shape_med": shape_fn(grid).tolist()}
+
+
+def event_window(grid: np.ndarray, shape: np.ndarray) -> list[float]:
+    """First and last time at which the model deviates from 1 by more than the normalisation tolerance."""
+    dev = np.flatnonzero(np.abs(shape - 1.0) > NORM.EVENT_TOL)
+    if dev.size == 0:
+        return [float(grid[0]), float(grid[0])]
+    return [float(grid[dev[0]]), float(grid[dev[-1]])]
 
 
 def dip_model(t: np.ndarray, t0: float, d: float, tin: float, teg: float) -> np.ndarray:
@@ -117,7 +113,7 @@ def export(name: str, fit: dict, t: np.ndarray) -> None:
     grid = np.linspace(t.min(), t.max(), N_GRID)
     shape = dip_model(grid, fit["t0"], fit["d"], fit["tau_in"], fit["tau_eg"])
     out = {"name": name, "auto": True, "approximate": True,
-           "n_dips": 1, "n_samples": 0, "event": [fit["t0"] - 3 * fit["tau_eg"], fit["t0"] + 3 * fit["tau_in"]],
+           "n_dips": 1, "n_samples": 0, "event": event_window(grid, shape),
            "fit_window": [float(t.min()), float(t.max())],
            "mjd": [round(float(x), 3) for x in grid],
            "shape_med": [round(float(x), 5) for x in shape],
@@ -140,23 +136,40 @@ def discard(name: str) -> None:
         log.info("%s: stale automatic fit removed", name)
 
 
+def fit_target(name: str, exclude: list | None) -> tuple[dict, np.ndarray] | None:
+    """Single-dip fit in two passes (baselines from all points, then from the first fit's out-of-event points).
+    Returns (fit, mjd of the fitted points) or None."""
+    t, y, dy = load_series(name, None, exclude)
+    if len(t) < MIN_POINTS:
+        return None
+    fit = fit_one(t, y, dy)
+    if fit is None:
+        return None
+    first = shape_file(t, lambda g: dip_model(g, fit["t0"], fit["d"], fit["tau_in"], fit["tau_eg"]))
+    t, y, dy = load_series(name, first, exclude)
+    fit = fit_one(t, y, dy)
+    return None if fit is None else (fit, t)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     objects = load_objects()
+    overrides = load_overrides()
     paper = {os.path.splitext(f)[0] for f in os.listdir(PAPER_DIR)} if os.path.isdir(PAPER_DIR) else set()
     for name in objects["name"]:
         if name in paper:
             log.info("%-16s paper fit exists, skipped", name)
             continue
-        t, y, dy = load_series(name)
-        if len(t) < MIN_POINTS:
-            log.info("%-16s too few points", name)
+        ov = overrides.get(name, {})
+        if ov.get("auto_fit_dips") == 2:
+            main_two(name, ov.get("baseline_exclude"))
+            continue
+        res = fit_target(name, ov.get("baseline_exclude"))
+        if res is None:
+            log.info("%-16s no fit (too few points or no dip)", name)
             discard(name)
             continue
-        fit = fit_one(t, y, dy)
-        if fit is None:
-            discard(name)
-            continue
+        fit, t = res
         log.info("%-16s dchi2 %8.1f  chi2_red %5.2f  t0 %.1f d %.2f tau_in %.1f tau_eg %.1f  dip_pts %d  %s",
                  name, fit["dchi2"], fit["chi2_red"], fit["t0"], fit["d"], fit["tau_in"], fit["tau_eg"],
                  fit["dip_points"], "ACCEPTED" if fit["accepted"] else "rejected")
@@ -164,10 +177,6 @@ def main() -> None:
             export(name, fit, t)
         else:
             discard(name)
-
-
-if __name__ == "__main__":
-    main()
 
 
 def dips_model(t: np.ndarray, params: np.ndarray) -> np.ndarray:
@@ -228,7 +237,7 @@ def export_two(name: str, params: np.ndarray, stats: dict, t: np.ndarray) -> Non
         dips.append({"t0": [float(t0)] * 3, "tau_in_d": [float(tin)] * 3, "tau_eg_d": [float(teg)] * 3,
                      "d": [float(d)] * 3})
     out = {"name": name, "auto": True, "approximate": True, "n_dips": len(dips), "n_samples": 0,
-           "event": [float(t.min()), float(t.max())], "fit_window": [float(t.min()), float(t.max())],
+           "event": event_window(grid, shape), "fit_window": [float(t.min()), float(t.max())],
            "mjd": [round(float(x), 3) for x in grid],
            "shape_med": [round(float(x), 5) for x in shape],
            "shape_lo": [round(float(x), 5) for x in shape],
@@ -240,19 +249,27 @@ def export_two(name: str, params: np.ndarray, stats: dict, t: np.ndarray) -> Non
         json.dump(out, f)
 
 
-def main_two(name: str) -> None:
-    """Two-component automatic fit for one object (run explicitly; not part of the daily update)."""
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    t, y, dy = load_series(name)
+def main_two(name: str, exclude: list | None = None) -> None:
+    """Two-component automatic fit for one object (targets with "auto_fit_dips": 2), in two passes like
+    fit_target."""
+    t, y, dy = load_series(name, None, exclude)
     res = fit_two(t, y, dy)
+    if res is not None:
+        first = shape_file(t, lambda g: dips_model(g, res[0]))
+        t, y, dy = load_series(name, first, exclude)
+        res = fit_two(t, y, dy)
     if res is None:
         discard(name)
         log.info("%s: no valid two-component fit; any earlier output removed", name)
         return
     params, stats = res
-    log.info("%s two-dip: dchi2 %.1f chi2_red %.2f dip_points %d", name, stats["dchi2"], stats["chi2_red"],
+    log.info("%-16s two-dip: dchi2 %.1f chi2_red %.2f dip_points %d", name, stats["dchi2"], stats["chi2_red"],
              stats["dip_points"])
     for k in range(len(params) // 4):
         t0, d, tin, teg = params[4 * k: 4 * k + 4]
         log.info("  dip %d: t0 %.1f d %.3f tau_in %.1f tau_eg %.1f", k + 1, t0, d, tin, teg)
     export_two(name, params, stats, t)
+
+
+if __name__ == "__main__":
+    main()

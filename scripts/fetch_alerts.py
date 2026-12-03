@@ -20,7 +20,7 @@ import os
 import numpy as np
 
 from boom_client import Boom
-from common import BASE_DIR, load_objects, load_overrides
+from common import BASE_DIR, load_objects, load_overrides, record_status
 
 log = logging.getLogger("fetch_alerts")
 
@@ -155,6 +155,8 @@ def main() -> None:
     overrides = load_overrides()
     boom = Boom()
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+    newest_ztf: list[float] = []
+    newest_lsst: list[float] = []
 
     for _, obj in objects.iterrows():
         name, ztf_id = obj["name"], obj["ztf_id"]
@@ -165,12 +167,19 @@ def main() -> None:
         with open(outpath, "w") as f:
             json.dump(result, f)
         log.info("Wrote %s (%d alerts)", outpath, len(lc["jd"]))
+        if len(lc["jd"]):
+            newest_ztf.append(max(lc["jd"]) - 2400000.5)
 
         lsst = fetch_lsst_object(boom, obj["ra_deg"], obj["dec_deg"])
         os.makedirs(LSST_OUTPUT_DIR, exist_ok=True)
         with open(os.path.join(LSST_OUTPUT_DIR, f"{file_key}.json"), "w") as f:
             json.dump({"name": name, "ztf_id": ztf_id, "alert_mjd": summary_mjd(lsst), **lsst}, f)
         log.info("Wrote Rubin light curve for %s (%d points)", name, len(lsst["jd"]))
+        newest_lsst += summary_mjd(lsst)
+
+    # reached only if every target was queried without an error
+    record_status("ztf_alerts", max(newest_ztf, default=None))
+    record_status("rubin_alerts", max(newest_lsst, default=None))
 
 
 if __name__ == "__main__":

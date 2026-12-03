@@ -1,0 +1,13 @@
+{
+ "rubin_alerts": {
+  "newest_epoch_mjd": 61343.08006,
+  "last_success_utc": "2026-12-03T13:46:06Z"
+ },
+ "ztf_alerts": {
+  "newest_epoch_mjd": 61373.29171,
+  "last_success_utc": "2026-12-03T13:46:06Z"
+ },
+ "ztf_fps": {
+  "newest_epoch_mjd": 61318.30359
+ }
+}

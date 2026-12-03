@@ -12,7 +12,7 @@ import pandas as pd
 from astropy.coordinates import SkyCoord
 import astropy.units as u
 
-from common import BASE_DIR, load_objects, load_overrides
+from common import BASE_DIR, load_objects, load_overrides, record_status
 
 ZTFFPS_DIR = os.path.join(BASE_DIR, "ztffps")
 OUTPUT_DIR = os.path.join(BASE_DIR, "data", "forcedphot")
@@ -196,6 +196,7 @@ def main():
             matched[name] = [fp_file]
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+    newest: list[float] = []
 
     for _, obj in objects.iterrows():
         name = obj["name"]
@@ -209,6 +210,10 @@ def main():
         with open(outpath, "w") as f:
             json.dump(result, f)
         print(f"Wrote {outpath} ({len(result['jd'])} points)")
+        if len(result["jd"]):
+            newest.append(max(result["jd"]) - 2400000.5)
+
+    record_status("ztf_fps", max(newest, default=None), queried=False)
 
 
 if __name__ == "__main__":

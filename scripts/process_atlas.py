@@ -41,7 +41,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from common import BASE_DIR, load_objects, load_overrides
+from common import BASE_DIR, load_objects, load_overrides, record_status
 
 log = logging.getLogger("process_atlas")
 
@@ -636,6 +636,11 @@ def main() -> None:
         os.replace(out_path + ".tmp", out_path)
         cnt = pd.Series(res["filter"]).value_counts().to_dict()
         log.info("%-16s ref_ok=%s src=%s bins=%s", name, res["ref_ok"], ref.get("source"), cnt)
+
+    if args.fetch or args.incremental:
+        raw = [os.path.join(RAW_DIR, f"{n}_diff.txt") for n in names]
+        newest = [float(read_raw(p)["MJD"].max()) for p in raw if os.path.exists(p)]
+        record_status("atlas", max(newest, default=None))
 
 
 if __name__ == "__main__":

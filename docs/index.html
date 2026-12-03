@@ -140,6 +140,14 @@
             color: var(--fg4);
             margin-left: 10px;
         }
+        .status-bar {
+            font-size: 12px;
+            color: var(--fg3);
+            margin: -4px 0 10px;
+            line-height: 1.6;
+        }
+        .status-bar .st-item { white-space: nowrap; }
+        .status-bar .st-stale, .status-bar .st-stale .st-age { color: #d62728; font-weight: 600; }
         .recent-alerts {
             margin-bottom: 24px;
         }
@@ -194,7 +202,8 @@
 </head>
 <body>
     <h1>White Dwarf Debris Monitor</h1>
-    <p class="subtitle">ZTF and Rubin (LSST) forced photometry and alert light curves for white dwarfs with transiting debris. Alerts last queried: 2026-12-03 11:26 UTC. </p>
+    <p class="subtitle">ZTF and Rubin (LSST) forced photometry and alert light curves for white dwarfs with transiting debris.</p>
+    <div class="status-bar" id="status-bar"><span class="st-item">Site built <span class="st-age" data-ts="2026-12-03T13:46:40Z" data-max-h="48">2026-12-03T13:46:40Z</span></span> &middot; <span class="st-item">ZTF alerts (BOOM): queried <span class="st-age" data-ts="2026-12-03T13:46:06Z" data-max-h="48">2026-12-03T13:46:06Z</span>, newest point 2026-11-29</span> &middot; <span class="st-item">Rubin alerts (BOOM): queried <span class="st-age" data-ts="2026-12-03T13:46:06Z" data-max-h="48">2026-12-03T13:46:06Z</span>, newest point 2026-10-30</span> &middot; <span class="st-item st-stale">ATLAS: no successful query recorded</span> &middot; <span class="st-item">ZTF forced photometry: newest point 2026-10-05 (updated manually)</span></div>
     
     <p class="subtitle">Notes:
     <ul style="margin:4px 0 4px 20px; text-align:left; display:inline-block;">
@@ -206,7 +215,7 @@
 
     <div class="recent-alerts">
         <h3>Alerts in the last 2 weeks</h3>
-        <table><tr><th>Object</th><th># alerts</th><th>Last alert</th></tr><tr><td><a href="#" class="alert-link" data-plot="8" data-group="known">ZTFJ0328-1219</a></td><td>12</td><td>4.2d ago</td></tr><tr><td><a href="#" class="alert-link" data-plot="11" data-group="known">WDJ0923+7326</a></td><td>2</td><td>5.1d ago</td></tr><tr><td><a href="#" class="alert-link" data-plot="15" data-group="known">SBSS1232+563</a></td><td>4</td><td>7.0d ago</td></tr></table>
+        <table><tr><th>Object</th><th># alerts</th><th>Last alert</th></tr><tr><td><a href="#" class="alert-link" data-plot="8" data-group="known">ZTFJ0328-1219</a></td><td>12</td><td>4.3d ago</td></tr><tr><td><a href="#" class="alert-link" data-plot="11" data-group="known">WDJ0923+7326</a></td><td>2</td><td>5.2d ago</td></tr><tr><td><a href="#" class="alert-link" data-plot="15" data-group="known">SBSS1232+563</a></td><td>4</td><td>7.1d ago</td></tr></table>
         </div>
 
     <div class="tab-bar" id="group-tabs">
@@ -766,6 +775,21 @@ document.querySelectorAll(".alert-link").forEach(link => {
         else requestAnimationFrame(doScroll);
     });
 });
+
+// Data status: age of each update, red when older than data-max-h hours
+(function() {
+    document.querySelectorAll("#status-bar .st-age").forEach(function(el) {
+        const t = Date.parse(el.dataset.ts);
+        if (isNaN(t)) return;
+        const h = (Date.now() - t) / 3.6e6;
+        const age = h < 1 ? "<1 h ago" : (h < 48 ? Math.round(h) + " h ago" : (h / 24).toFixed(0) + " d ago");
+        el.textContent = el.dataset.ts.slice(0, 16).replace("T", " ") + " UTC (" + age + ")";
+        if (h > parseFloat(el.dataset.maxH)) {
+            el.parentElement.classList.add("st-stale");
+            el.textContent += " – stale";
+        }
+    });
+})();
 
 // Dark mode toggle (persisted in localStorage)
 const themeBtn = document.getElementById("theme-btn");

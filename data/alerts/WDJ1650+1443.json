@@ -1,1 +1,1 @@
-{"name": "WDJ1650+1443", "ztf_id": "-", "jd": [2461173.8592593], "mag": [19.1012], "mag_unc": [0.0782], "filter": ["ZTF_g"], "objectId": ["ZTF26aawktua"]}
+{"name": "WDJ1650+1443", "ztf_id": "-", "jd": [2461145.8709954, 2461147.9140278, 2461151.9681134, 2461171.8577315, 2461173.8592593], "mag": [19.1042, 19.0862, 19.1016, 19.0807, 19.1012], "mag_unc": [0.0969, 0.0975, 0.1206, 0.1135, 0.0782], "filter": ["ZTF_g", "ZTF_g", "ZTF_g", "ZTF_g", "ZTF_g"], "objectId": ["ZTF26aawktua", "ZTF26aawktua", "ZTF26aawktua", "ZTF26aawktua", "ZTF26aawktua"]}

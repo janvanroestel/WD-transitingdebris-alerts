@@ -4,32 +4,40 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-GitHub Pages site displaying interactive Plotly light curves for 6 white dwarfs with transiting debris, using ZTF forced photometry and alert data. A daily GitHub Actions cron job fetches new alerts from Kowalski and rebuilds the site.
+GitHub Pages site displaying interactive Plotly light curves for white dwarfs with transiting debris, using ZTF forced photometry, ZTF alerts (Babamul/BOOM) and ATLAS forced photometry. A daily GitHub Actions cron job fetches new alerts from Babamul and rebuilds the site.
 
 ## Build Commands
 
+Python env: conda base — run scripts with `~/miniconda3/bin/python scripts/<script>.py`.
+
 ```bash
-python scripts/process_forcedphot.py   # Parse ztffps/ files → data/forcedphot/*.json
-python scripts/fetch_alerts.py         # Query Kowalski → data/alerts/*.json
+python scripts/fetch_alerts.py         # Query Babamul/BOOM -> data/alerts/*.json (ZTF alerts)
+python scripts/process_forcedphot.py   # Parse ztffps/ files -> data/forcedphot/*.json
+python scripts/process_atlas.py        # ATLAS difference LC -> total flux -> data/atlas/*.json
+python scripts/process_atlas.py --incremental   # daily: query only epochs after each raw file's last MJD
+python scripts/process_atlas.py --fetch --use-cache   # also query the ATLAS server for missing raw files
 python scripts/build_site.py           # Generate docs/index.html from JSON data
 ```
 
 ## Architecture
 
-- **`objects.csv`** — Target list (headerless CSV): `name, ZTF_id, RA(sexagesimal), Dec(sexagesimal), magnitude`
-- **`ztffps/`** — Raw ZTF forced photometry files (3 formats: v3.8, v3.9, v6.0 — differ in column naming)
-- **`scripts/process_forcedphot.py`** — Parses ztffps files, matches to objects by coordinate proximity, converts difference flux to total magnitude (`mag = zpdiff - 2.5*log10(F_ref + F_diff)`), outputs per-object JSON
-- **`scripts/fetch_alerts.py`** — Queries Kowalski cone search for each object, writes per-object alert JSON. Auth via env vars (`KOWALSKI_USERNAME/PASSWORD/HOST`) or local `~/mysecrets/secrets.json`
-- **`scripts/build_site.py`** — Generates single-page static site with Plotly plots (one per object, scrollable). Loads Plotly.js from CDN
-- **`data/forcedphot/{name}.json`** — Processed forced photometry (jd, mag, mag_unc, filter)
-- **`data/alerts/{ztf_id}.json`** — Alert photometry (jd, mag, mag_unc, filter, objectId)
-- **`docs/index.html`** — Generated static site served by GitHub Pages
-- **`.github/workflows/update.yml`** — Daily cron (06:00 UTC) + manual dispatch: fetch alerts → process forced phot → build site → commit
+- **`objects_new.csv`**, **`objects_known.csv`**, **`objects_candidates.csv`** — Target lists (headerless CSV): `name, ZTF_id, RA(sexagesimal), Dec(sexagesimal), magnitude[, notes]`. Each file is one tab on the site (`OBJECT_GROUPS` in `build_site.py`). `-` = no ZTF id.
+- **`scripts/common.py`** — shared object loader (`load_objects`) and per-target overrides (`load_overrides`, `data/target_overrides.json`).
+- **`data/target_overrides.json`** — per-target: fixed ZTF reference mags (`ztf_magnr`), accepted ZTF procstatus codes, ATLAS bands, Gaia DR3 source id. Provenance: `WD_debris/paper2/paper_analysis/scripts/common.py`.
+- **`ztffps/`** — Raw ZTF forced photometry files (v3.8, v3.9, v6.0, v6.1 formats; differ in column naming). Files are matched to objects by header coordinates (5").
+- **`scripts/boom_client.py`** — minimal BOOM (Babamul) API client. **`scripts/fetch_alerts.py`** — cone search (3") on ZTF alerts per object, and on Rubin/LSST alerts (`data/alerts_lsst/`: reliability >= 0.5, bad-pixel flags excluded, forced photometry added, total flux from `scienceFlux` in nJy); total flux = F_ref(magnr) + sign·F_diff(magpsf); magnr only used when the reference source is within 2" of the catalogue position (per-target fixed reference via overrides).
+- **`scripts/process_forcedphot.py`** — forced photometry → total magnitude `mag = zpdiff - 2.5*log10(F_ref + F_diff)`, per-target procstatus/reference overrides, duplicate rows removed.
+- **`scripts/process_atlas.py`** — ATLAS forced difference photometry (raw server tables committed in `data/atlas_raw/`; `--incremental` merges new epochs by Obs id and keeps unfinished server jobs in `pending_tasks.json`) + SED reference flux (PS1 DR2 mean PSF photometry, or DELVE/DES/LS dossier photometry south of Dec -30) in the ATLAS c/o top-hats. Quality cuts follow the paper analysis; epochs with extreme error or flux are dropped; nightly bins in flux space. Reference provenance cached in `data/atlas_ref/`.
+- **`data/alerts/{ztf_id}.json`**, **`data/forcedphot/{name}.json`**, **`data/atlas/{name}.json`** (flux µJy-based site flux, mag null where flux ≤ 0), **`data/atlas_ref/{name}.json`** (reference provenance and fluxes).
+- **`scripts/build_site.py`** — static Plotly site (`docs/index.html`): ZTF forced photometry (circles), ZTF alerts (crosses), ATLAS c/o (diamonds). Normalisation uses the ZTF forced-photometry median per filter where available, otherwise the source's own median per filter.
+- **`.github/workflows/update.yml`** — daily cron (06:00 UTC) + manual dispatch: fetch alerts (BOOM) → incremental ATLAS update (optional; on failure the committed ATLAS data are restored) → process forced phot → build site → commit.
 
 ## Key Dependencies
 
-`penquins` (Kowalski client), `astropy` (coordinates, JD conversion), `pandas`, `numpy`, `plotly`
+`requests`, `astropy`, `astroquery` (Gaia/PS1 lookups for new targets; cached in `data/atlas_ref/`), `scipy` (AHS fits), `pandas`, `numpy`, `plotly`
 
 ## Secrets
 
-Kowalski credentials: env vars `KOWALSKI_USERNAME`, `KOWALSKI_PASSWORD`, `KOWALSKI_HOST` (used in GitHub Actions), or `~/mysecrets/secrets.json` (local dev).
+Never committed. `.gitignore` covers `*token*`, `login*.txt`, `secrets*.json`, `.env`, `.env.*`.
+- BOOM: env vars `BOOM_USERNAME`/`BOOM_PASSWORD` (GitHub Actions secrets for the cron job), or a login file `~/Documents/Projects/BOOM/login.txt` (local).
+- ATLAS forced photometry: env var `ATLASFORCED_SECRET_KEY` (local, and as a GitHub Actions secret for the daily incremental update).

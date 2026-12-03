@@ -1,0 +1,48 @@
+{
+ "name": "ZTFJ0313+5206",
+ "gaia_id": 445943327607739520,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 74.446,
+   "err_uJy": 0.543,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 91.969,
+   "err_uJy": 0.37,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 92.121,
+   "err_uJy": 1.231,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 84.824,
+   "err_uJy": 1.979,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 86.06,
+   "err_uJy": 2.957,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 82.149,
+   "err_uJy": 2.486
+  },
+  "o": {
+   "flux_uJy": 90.652,
+   "err_uJy": 2.794
+  }
+ }
+}

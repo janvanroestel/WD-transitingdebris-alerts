@@ -1,0 +1,48 @@
+{
+ "name": "ZTFJ1302+1650",
+ "gaia_id": 3937407901354145536,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 101.205,
+   "err_uJy": 0.393,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 77.768,
+   "err_uJy": 1.53,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 59.134,
+   "err_uJy": 0.912,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 46.692,
+   "err_uJy": 1.779,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 49.732,
+   "err_uJy": 5.964,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 90.569,
+   "err_uJy": 2.829
+  },
+  "o": {
+   "flux_uJy": 68.171,
+   "err_uJy": 2.231
+  }
+ }
+}

@@ -1,195 +1,176 @@
 """
-Fetch ZTF alerts from Kowalski for each target object.
-Auth via env vars (KOWALSKI_USERNAME, KOWALSKI_PASSWORD, KOWALSKI_HOST)
-or fall back to local secrets file.
+Fetch ZTF alerts for each target from Babamul/BOOM (replaces Kowalski).
+Credentials: env vars BOOM_USERNAME / BOOM_PASSWORD or an out-of-tree login file
+(see boom_client.py). Never stored in the repo.
+
+Per object, alert detections (alert candidates + prv_candidates, de-duplicated)
+are put on a total-magnitude scale: F = F_ref(magnr) + sign(isdiffpos) * F_diff(magpsf).
+magnr is only valid when the alert's nearest reference source is the target
+(its position lies within MAX_REF_SEP of the catalogue position; this tolerates
+proper motion, unlike distnr), unless a fixed per-target reference is given in
+data/target_overrides.json.
 """
 
-import os
+from __future__ import annotations
+
 import json
+import logging
+import os
+
 import numpy as np
-import pandas as pd
-from astropy.coordinates import SkyCoord
-import astropy.units as u
-from penquins import Kowalski
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OBJECTS_CSVS = [
-    os.path.join(BASE_DIR, "objects_new.csv"),
-    os.path.join(BASE_DIR, "objects_known.csv"),
-]
+from boom_client import Boom
+from common import BASE_DIR, load_objects, load_overrides
+
+log = logging.getLogger("fetch_alerts")
+
 OUTPUT_DIR = os.path.join(BASE_DIR, "data", "alerts")
-
-FID_TO_FILTER = {1: "ZTF_g", 2: "ZTF_r", 3: "ZTF_i"}
-
-PROJECTION = {
-    "objectId": 1,
-    "candidate.ra": 1,
-    "candidate.dec": 1,
-    "candidate.jd": 1,
-    "candidate.magpsf": 1,
-    "candidate.sigmapsf": 1,
-    "candidate.magnr": 1,
-    "candidate.sigmagnr": 1,
-    "candidate.isdiffpos": 1,
-    "candidate.fid": 1,
-    "candidate.programid": 1,
-    "candidate.rb": 1,
-    "candidate.drb": 1,
-}
+LSST_OUTPUT_DIR = os.path.join(BASE_DIR, "data", "alerts_lsst")
+LSST_BANDS = ("u", "g", "r", "i", "z", "y")
+LSST_MIN_RELIABILITY = 0.5
+# bad-pixel and PSF flags, as in the star-dossier light-curve code
+LSST_BAD_FLAGS = ("psfFlux_flag", "pixelFlags_bad", "pixelFlags_edge", "pixelFlags_saturatedCenter",
+                  "pixelFlags_nodataCenter", "pixelFlags_suspectCenter")
+TAI_MINUS_UTC_D = 37.0 / 86400.0
+NJY_AB_ZP = 31.4  # AB magnitude = 31.4 - 2.5 log10(flux in nJy)
+BAND_TO_FILTER = {"g": "ZTF_g", "r": "ZTF_r", "i": "ZTF_i"}
+FID_TO_BAND = {1: "g", 2: "r", 3: "i"}
+RADIUS_ARCSEC = 3.0
+MAX_REF_SEP = 2.0  # arcsec: reference source must lie this close to the catalogue position
 
 
-def get_kowalski_connection():
-    """Connect to Kowalski using env vars or local secrets file."""
-    username = os.environ.get("KOWALSKI_USERNAME")
-    password = os.environ.get("KOWALSKI_PASSWORD")
-    host = os.environ.get("KOWALSKI_HOST")
-
-    if username and password:
-        kwargs = {"username": username, "password": password}
-        if host:
-            kwargs["host"] = host
-        return Kowalski(**kwargs, verbose=False, timeout=300)
-
-    # Fall back to local secrets
-    secrets_path = os.path.expanduser("~/mysecrets/secrets.json")
-    if os.path.exists(secrets_path):
-        with open(secrets_path) as f:
-            secrets = json.load(f)
-        return Kowalski(**secrets["kowalski"], verbose=False, timeout=300)
-
-    raise RuntimeError(
-        "No Kowalski credentials found. Set KOWALSKI_USERNAME/KOWALSKI_PASSWORD "
-        "env vars or create ~/mysecrets/secrets.json"
-    )
+def band_of(cand: dict) -> str | None:
+    """ZTF band letter from `band`, falling back to `fid`."""
+    band = cand.get("band")
+    if band in BAND_TO_FILTER:
+        return band
+    return FID_TO_BAND.get(cand.get("fid"))
 
 
-def load_objects():
-    """Load all object CSVs with decimal degree coordinates."""
-    dfs = []
-    for csv_path in OBJECTS_CSVS:
-        if not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0:
-            continue
-        df = pd.read_csv(csv_path, header=None, comment="%",
-                         names=["name", "ztf_id", "ra_sex", "dec_sex", "mag"],
-                         usecols=[0, 1, 2, 3, 4])
-        df = df.dropna(subset=["name"])
-        dfs.append(df)
-    if not dfs:
-        raise RuntimeError("No object CSV files found")
-    df = pd.concat(dfs, ignore_index=True)
-    coords = SkyCoord(df["ra_sex"], df["dec_sex"],
-                      unit=(u.hourangle, u.deg))
-    df["ra_deg"] = coords.ra.deg
-    df["dec_deg"] = coords.dec.deg
-    return df
+def ref_is_target(cand: dict, ra: float, dec: float) -> bool:
+    """True only if the alert's nearest reference source (ranr, decnr) is verifiably the target.
+    Missing or non-finite positions are rejected rather than assumed to match."""
+    ranr, decnr = cand.get("ranr"), cand.get("decnr")
+    vals = [ranr, decnr]
+    if any(v is None or not np.isfinite(v) for v in vals):
+        return False
+    dra = (ranr - ra) * np.cos(np.radians(dec)) * 3600.0
+    ddec = (decnr - dec) * 3600.0
+    return bool(np.hypot(dra, ddec) <= MAX_REF_SEP)
 
 
-def make_query(ra, dec, radius=3.0):
-    """Build a Kowalski cone search query for a single object."""
-    return {
-        "query_type": "cone_search",
-        "query": {
-            "object_coordinates": {
-                "radec": {"target": (ra, dec)},
-                "cone_search_radius": f"{radius:.2f}",
-                "cone_search_unit": "arcsec",
-            },
-            "catalogs": {
-                "ZTF_alerts": {
-                    "filter": {},
-                    "projection": PROJECTION,
-                }
-            },
-        },
-    }
+def total_mag(cand: dict, fixed_magnr: float | None, ra: float, dec: float) -> tuple[float, float] | None:
+    """(mag, mag_unc) of the total flux, or None if the alert cannot be put on a total scale."""
+    magpsf, sigmapsf = cand.get("magpsf"), cand.get("sigmapsf")
+    if magpsf is None or not np.isfinite(magpsf):
+        return None
+    if fixed_magnr is not None:
+        magnr, sigmagnr = fixed_magnr, 0.0
+    else:
+        magnr = cand.get("magnr")
+        if magnr is None or not np.isfinite(magnr) or magnr <= 0:
+            return None
+        if not ref_is_target(cand, ra, dec):
+            return None
+        sigmagnr = cand.get("sigmagnr") or 0.0
+    f_ref = 10 ** (-0.4 * magnr)
+    f_diff = 10 ** (-0.4 * magpsf)
+    sign = 1.0 if cand.get("isdiffpos") in ("t", "1", 1, True, "true") else -1.0
+    f_total = f_ref + sign * f_diff
+    if f_total <= 0:
+        return None
+    s_diff = 0.4 * np.log(10) * f_diff * (sigmapsf or 0)
+    s_ref = 0.4 * np.log(10) * f_ref * sigmagnr
+    mag_unc = 1.0857 * np.hypot(s_diff, s_ref) / f_total
+    return -2.5 * np.log10(f_total), mag_unc
 
 
-def extract_alerts(response, query_key="target"):
-    """Extract alert data from Kowalski response."""
-    try:
-        alerts = response["default"]["data"]["ZTF_alerts"][query_key]
-    except (KeyError, TypeError):
-        return []
-    return alerts if isinstance(alerts, list) else []
+def fetch_object(boom: Boom, ra: float, dec: float, overrides: dict) -> dict[str, list]:
+    """Alert light curve for all alerting BOOM objects within the cone."""
+    fixed = overrides.get("ztf_magnr") or {}
+    seen: set[tuple[float, str]] = set()
+    out: dict[str, list] = {"jd": [], "mag": [], "mag_unc": [], "filter": [], "objectId": []}
+    for doc in boom.objects("ztf", ra, dec, RADIUS_ARCSEC):
+        oid = str(doc["_id"])
+        cands = list(doc.get("prv_candidates") or []) + boom.alert_candidates("ztf", oid)
+        for cand in cands:
+            band, jd = band_of(cand), cand.get("jd")
+            if band is None or jd is None or (round(jd, 5), band) in seen:
+                continue
+            res = total_mag(cand, fixed.get(band), ra, dec)
+            if res is None:
+                continue
+            seen.add((round(jd, 5), band))
+            out["jd"].append(jd)
+            out["mag"].append(round(res[0], 4))
+            out["mag_unc"].append(round(res[1], 4))
+            out["filter"].append(BAND_TO_FILTER[band])
+            out["objectId"].append(oid)
+    order = np.argsort(out["jd"])
+    return {k: [v[i] for i in order] for k, v in out.items()}
 
 
-def main():
+def fetch_lsst_object(boom: Boom, ra: float, dec: float) -> dict[str, list]:
+    """Rubin (LSST) light curve within the cone: alert detections passing the quality cuts, plus the
+    forced photometry on the same objects. Fluxes are total science fluxes (nJy) converted to the site's
+    flux scale, 10^(-0.4 AB), so signed values are kept; the magnitude is only defined for positive flux."""
+    out: dict[str, list] = {"jd": [], "mag": [], "mag_unc": [], "flux": [], "flux_unc": [], "filter": [],
+                            "objectId": [], "is_alert": []}
+    seen: set[tuple[float, str]] = set()
+    site = 10 ** (-0.4 * NJY_AB_ZP)  # nJy -> site flux scale
+    for doc in boom.objects("lsst", ra, dec, RADIUS_ARCSEC):
+        oid = str(doc["_id"])
+        alerts = [c for c in boom.alert_candidates("lsst", oid)
+                  if (c.get("reliability") or 0) >= LSST_MIN_RELIABILITY and not any(c.get(f) for f in LSST_BAD_FLAGS)]
+        # alert detections first, so a forced measurement of the same epoch is dropped as a duplicate
+        rows = [(c, True) for c in alerts] + [(c, False) for c in doc.get("fp_hists") or []]
+        for c, is_alert in rows:
+            band, flux, err, t = c.get("band"), c.get("scienceFlux"), c.get("scienceFluxErr"), c.get("midpointMjdTai")
+            if band not in LSST_BANDS or flux is None or err is None or t is None:
+                continue
+            jd = t + 2400000.5 - TAI_MINUS_UTC_D
+            if (round(jd, 4), band) in seen:
+                continue
+            seen.add((round(jd, 4), band))
+            out["is_alert"].append(is_alert)
+            out["jd"].append(jd)
+            out["flux"].append(flux * site)
+            out["flux_unc"].append(err * site)
+            out["mag"].append(round(NJY_AB_ZP - 2.5 * np.log10(flux), 4) if flux > 0 else None)
+            out["mag_unc"].append(round(1.0857 * err / flux, 4) if flux > 0 else None)
+            out["filter"].append(f"LSST_{band}")
+            out["objectId"].append(oid)
+    order = np.argsort(out["jd"])
+    return {k: [v[i] for i in order] for k, v in out.items()}
+
+
+def summary_mjd(lsst: dict) -> list[float]:
+    """MJD of the Rubin alert detections (not the forced photometry), for the website summary."""
+    return [jd - 2400000.5 for jd, a in zip(lsst["jd"], lsst["is_alert"]) if a]
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     objects = load_objects()
-    k = get_kowalski_connection()
-
+    overrides = load_overrides()
+    boom = Boom()
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     for _, obj in objects.iterrows():
-        name = obj["name"]
-        ztf_id = obj["ztf_id"]
-        has_ztf_id = ztf_id and ztf_id != "-"
-        file_key = ztf_id if has_ztf_id else name
-        ra = obj["ra_deg"]
-        dec = obj["dec_deg"]
-
-        q = make_query(ra, dec)
-        response = k.query(q)
-        alerts = extract_alerts(response)
-
-        jd_list = []
-        mag_list = []
-        mag_unc_list = []
-        filter_list = []
-        objid_list = []
-
-        for alert in alerts:
-            cand = alert.get("candidate", alert)
-            fid = cand.get("fid")
-            filt = FID_TO_FILTER.get(fid, f"unknown_{fid}")
-            magpsf = cand.get("magpsf")
-            sigmapsf = cand.get("sigmapsf")
-            magnr = cand.get("magnr")
-            sigmagnr = cand.get("sigmagnr")
-            isdiffpos = cand.get("isdiffpos")
-            jd = cand.get("jd")
-
-            if magpsf is None or magnr is None or jd is None:
-                continue
-
-            # Combine reference and difference fluxes to get total
-            f_ref = 10 ** (-0.4 * magnr)
-            f_diff = 10 ** (-0.4 * magpsf)
-            sign = 1.0 if isdiffpos in ("t", "1", 1, True) else -1.0
-            f_total = f_ref + sign * f_diff
-
-            if f_total <= 0:
-                continue
-
-            mag_total = -2.5 * np.log10(f_total)
-
-            # Propagate uncertainties
-            # sigma_f_diff = 0.4 * ln(10) * f_diff * sigmapsf
-            # sigma_f_ref  = 0.4 * ln(10) * f_ref  * sigmagnr
-            sigma_f_diff = 0.4 * np.log(10) * f_diff * (sigmapsf or 0)
-            sigma_f_ref = 0.4 * np.log(10) * f_ref * (sigmagnr or 0)
-            sigma_f_total = np.sqrt(sigma_f_diff**2 + sigma_f_ref**2)
-            mag_unc = 1.0857 * sigma_f_total / f_total
-
-            jd_list.append(jd)
-            mag_list.append(round(mag_total, 4))
-            mag_unc_list.append(round(mag_unc, 4))
-            filter_list.append(filt)
-            objid_list.append(alert.get("objectId", ""))
-
-        result = {
-            "name": name,
-            "ztf_id": ztf_id,
-            "jd": jd_list,
-            "mag": mag_list,
-            "mag_unc": mag_unc_list,
-            "filter": filter_list,
-            "objectId": objid_list,
-        }
-
+        name, ztf_id = obj["name"], obj["ztf_id"]
+        file_key = ztf_id if isinstance(ztf_id, str) and ztf_id != "-" else name
+        lc = fetch_object(boom, obj["ra_deg"], obj["dec_deg"], overrides.get(name, {}))
+        result = {"name": name, "ztf_id": ztf_id, **lc}
         outpath = os.path.join(OUTPUT_DIR, f"{file_key}.json")
         with open(outpath, "w") as f:
             json.dump(result, f)
-        print(f"Wrote {outpath} ({len(jd_list)} alerts)")
+        log.info("Wrote %s (%d alerts)", outpath, len(lc["jd"]))
+
+        lsst = fetch_lsst_object(boom, obj["ra_deg"], obj["dec_deg"])
+        os.makedirs(LSST_OUTPUT_DIR, exist_ok=True)
+        with open(os.path.join(LSST_OUTPUT_DIR, f"{file_key}.json"), "w") as f:
+            json.dump({"name": name, "ztf_id": ztf_id, "alert_mjd": summary_mjd(lsst), **lsst}, f)
+        log.info("Wrote Rubin light curve for %s (%d points)", name, len(lsst["jd"]))
 
 
 if __name__ == "__main__":

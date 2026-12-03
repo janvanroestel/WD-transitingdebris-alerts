@@ -1,0 +1,48 @@
+{
+ "name": "SBSS1232+563",
+ "gaia_id": 1571584539980588544,
+ "ref_ok": true,
+ "source": "PS1 DR2",
+ "sed_points": [
+  {
+   "lam": 4810.0,
+   "flux_uJy": 240.746,
+   "err_uJy": 1.309,
+   "band": "g"
+  },
+  {
+   "lam": 6170.0,
+   "flux_uJy": 200.484,
+   "err_uJy": 1.518,
+   "band": "r"
+  },
+  {
+   "lam": 7520.0,
+   "flux_uJy": 165.638,
+   "err_uJy": 1.027,
+   "band": "i"
+  },
+  {
+   "lam": 8660.0,
+   "flux_uJy": 137.924,
+   "err_uJy": 2.903,
+   "band": "z"
+  },
+  {
+   "lam": 9620.0,
+   "flux_uJy": 121.06,
+   "err_uJy": 1.991,
+   "band": "y"
+  }
+ ],
+ "bands": {
+  "c": {
+   "flux_uJy": 222.424,
+   "err_uJy": 6.748
+  },
+  "o": {
+   "flux_uJy": 182.018,
+   "err_uJy": 5.537
+  }
+ }
+}

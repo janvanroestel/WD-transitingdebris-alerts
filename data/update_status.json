@@ -1,11 +1,15 @@
 {
+ "atlas": {
+  "newest_epoch_mjd": 61377.66127,
+  "last_success_utc": "2026-12-04T06:38:46Z"
+ },
  "rubin_alerts": {
   "newest_epoch_mjd": 61343.08006,
-  "last_success_utc": "2026-12-03T13:46:06Z"
+  "last_success_utc": "2026-12-04T06:36:56Z"
  },
  "ztf_alerts": {
   "newest_epoch_mjd": 61373.29171,
-  "last_success_utc": "2026-12-03T13:46:06Z"
+  "last_success_utc": "2026-12-04T06:36:56Z"
  },
  "ztf_fps": {
   "newest_epoch_mjd": 61318.30359

@@ -58,6 +58,7 @@ def slim_atlas(data):
     """ATLAS nightly total flux: mjd, mag (null where flux <= 0), flux in site units, per band."""
     if not data or not data.get("jd"):
         return None
+    cal = (data.get("reference") or {}).get("calibration") or {}
     return {
         "mjd": [round(j - 2400000.5, 7) for j in data["jd"]],
         "mag": data["mag"],
@@ -65,6 +66,8 @@ def slim_atlas(data):
         "filter": data["filter"],
         "flux": data["flux"],
         "flux_unc": data["flux_unc"],
+        # reference-flux error per filter, in site flux units (10^(-0.4 * 23.9) per uJy)
+        "sys": {f"ATLAS_{b}": c["err_uJy"] * 10 ** (-0.4 * 23.9) for b, c in cal.items()},
     }
 
 
@@ -513,8 +516,11 @@ def main():
             <button class="toggle-btn" data-snr="false">Show all</button>
         </div>
         <div class="toggle-group" id="bin-toggle">
-            <button class="toggle-btn active" data-bin="false">All points</button>
-            <button class="toggle-btn" data-bin="true">Binned only</button>
+            <button class="toggle-btn active" data-bin="0">All points</button>
+            <button class="toggle-btn" data-bin="1">1 d</button>
+            <button class="toggle-btn" data-bin="3">3 d</button>
+            <button class="toggle-btn" data-bin="7">7 d</button>
+            <button class="toggle-btn" data-bin="14">14 d</button>
         </div>
         <button class="theme-btn" id="theme-btn" aria-label="Toggle dark mode">Dark</button>
     </div>
@@ -525,6 +531,7 @@ def main():
         Data from the Zwicky Transient Facility (ZTF), ATLAS and the Vera C. Rubin Observatory (LSST), via Babamul. Circles: ZTF forced photometry.
         Crosses: ZTF alerts. Diamonds: ATLAS nightly total flux (difference photometry + reference flux, calibrated against simultaneous ZTF forced photometry where possible).
         Squares: Vera C. Rubin (LSST) alerts and forced photometry, total flux.
+        Binning: weighted means per filter in bins of 1, 3, 7 or 14 days; ATLAS is always at least nightly.
     </div>
 
 <script>
@@ -540,7 +547,8 @@ const FILTERS = ["ZTF_g", "ZTF_r", "ZTF_i", "ATLAS_c", "ATLAS_o", "LSST_u", "LSS
 
 let currentMode = "norm_flux";
 let filterSNR = false;
-let binnedOnly = false;
+let binDays = 0;   // 0: all points (ATLAS: nightly)
+const BIN_CHOICES = [0, 1, 3, 7, 14];
 let currentGroup = "{groups_with_data[0][0] if groups_with_data else "new"}";
 
 function hexToRgba(hex, a) {{
@@ -573,37 +581,50 @@ function enrichSource(src) {{
 }}
 DATA.forEach(d => {{ enrichSource(d.fp); enrichSource(d.alerts); enrichSource(d.atlas); enrichSource(d.lsst); }});
 
-// Nightly weighted means per filter, in flux space (inverse-variance weights); magnitudes follow from flux.
+// Weighted means per filter in bins of `days` days, in flux space (inverse-variance weights); magnitudes follow
+// from flux. For bins longer than a night the error is the larger of the formal error and the standard error from
+// the scatter. A reference error shared by all epochs (src.sys, ATLAS) is removed before and added back after.
 // Cached on the source object, so toggling is cheap after the first render.
-function binSource(src) {{
-    if (!src || !src.mjd || src.mjd.length === 0) return src;
-    if (src._binned) return src._binned;
+function binSource(src, days) {{
+    if (!days || !src || !src.mjd || src.mjd.length === 0) return src;
+    src._binned = src._binned || {{}};
+    if (src._binned[days]) return src._binned[days];
     const groups = {{}};
     for (let i = 0; i < src.mjd.length; i++) {{
-        // Observing night: boundary at 16:00 UT (daytime at Palomar and Haleakala), so one night is one bin
-        const key = src.filter[i] + "|" + Math.floor(src.mjd[i] - 2 / 3);
+        // Observing night: boundary at 16:00 UT (daytime at Palomar and Haleakala)
+        const key = src.filter[i] + "|" + Math.floor((src.mjd[i] - 2 / 3) / days);
         (groups[key] = groups[key] || []).push(i);
     }}
     const out = {{mjd: [], flux: [], flux_unc: [], mag: [], mag_unc: [], filter: [], date: []}};
     for (const key of Object.keys(groups)) {{
-        const idx = groups[key];
-        let sw = 0, swf = 0, mjdSum = 0, n = 0;
-        for (const i of idx) {{
-            const w = 1 / (src.flux_unc[i] * src.flux_unc[i]);
+        const filt = key.split("|")[0];
+        const sys = (src.sys && src.sys[filt]) || 0;
+        const used = [];
+        let sw = 0, swf = 0, mjdSum = 0;
+        for (const i of groups[key]) {{
+            const w = 1 / Math.max(src.flux_unc[i] ** 2 - sys ** 2, (1e-3 * src.flux_unc[i]) ** 2);
             if (!isFinite(w)) continue;
-            sw += w; swf += w * src.flux[i]; mjdSum += src.mjd[i]; n += 1;
+            sw += w; swf += w * src.flux[i]; mjdSum += src.mjd[i]; used.push(i);
         }}
         if (sw === 0) continue;
-        const f = swf / sw, fu = Math.sqrt(1 / sw), mjd = mjdSum / n;
+        const n = used.length;
+        const f = swf / sw, mjd = mjdSum / n;
+        let err = Math.sqrt(1 / sw);
+        if (days > 1 && n > 1) {{
+            const avg = used.reduce((a, i) => a + src.flux[i], 0) / n;
+            const ss = used.reduce((a, i) => a + (src.flux[i] - avg) ** 2, 0);
+            err = Math.max(err, Math.sqrt(ss / (n - 1) / n));
+        }}
+        const fu = Math.hypot(err, sys);
         out.mjd.push(mjd);
         out.flux.push(f);
         out.flux_unc.push(fu);
         out.mag.push(f > 0 ? -2.5 * Math.log10(f) : null);
         out.mag_unc.push(f > 0 ? 1.0857 * fu / f : null);
-        out.filter.push(key.split("|")[0]);
+        out.filter.push(filt);
         out.date.push(mjdToDateStr(mjd));
     }}
-    src._binned = out;
+    src._binned[days] = out;
     return out;
 }}
 
@@ -703,12 +724,14 @@ function getTraces(objData, mode) {{
     }}
 
     // Normalisation medians always come from the unbinned forced photometry, so toggling bins does not rescale
-    const fpShown = binnedOnly ? binSource(objData.fp) : objData.fp;
-    const alertsShown = binnedOnly ? binSource(objData.alerts) : objData.alerts;
+    const fpShown = binSource(objData.fp, binDays);
+    const alertsShown = binSource(objData.alerts, binDays);
+    // ATLAS is already nightly in the data
+    const atlasShown = binSource(objData.atlas, binDays > 1 ? binDays : 0);
     addTraces(fpShown, "Forced phot", "circle", 3, "fp");
     addTraces(alertsShown, "Alerts", "x", 7, "alerts");
-    addTraces(objData.atlas, "ATLAS", "diamond", 5, "atlas");
-    addTraces(binnedOnly ? binSource(objData.lsst) : objData.lsst, "Rubin", "square", 5, "lsst");
+    addTraces(atlasShown, "ATLAS", "diamond", 5, "atlas");
+    addTraces(binSource(objData.lsst, binDays), "Rubin", "square", 5, "lsst");
 
     // AHS model of the paper: median curve with a 68 % band, drawn per series at its out-of-event flux level,
     // then transformed exactly like the data of the current view
@@ -913,7 +936,7 @@ const _renderedKey = new Map();   // plotIdx -> last key it was rendered with
 function _currentKey() {{
     const theme = document.documentElement.getAttribute("data-theme") || "light";
     const mobile = window.matchMedia("(max-width: 720px)").matches;
-    return [currentMode, filterSNR, binnedOnly, currentGroup, theme, mobile].join("|");
+    return [currentMode, filterSNR, binDays, currentGroup, theme, mobile].join("|");
 }}
 
 function renderPlot(i) {{
@@ -993,9 +1016,9 @@ document.getElementById("mode-toggle").addEventListener("click", function(e) {{
 document.getElementById("bin-toggle").addEventListener("click", function(e) {{
     const btn = e.target.closest(".toggle-btn");
     if (!btn) return;
-    const val = btn.dataset.bin === "true";
-    if (val === binnedOnly) return;
-    binnedOnly = val;
+    const val = Number(btn.dataset.bin);
+    if (val === binDays) return;
+    binDays = val;
     document.querySelectorAll("#bin-toggle .toggle-btn").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
     renderAll();
@@ -1041,7 +1064,7 @@ document.querySelectorAll(".alert-link").forEach(link => {{
             const parts = [
                 "mode=" + encodeURIComponent(currentMode),
                 "snr=" + (filterSNR ? "true" : "false"),
-                "bin=" + (binnedOnly ? "true" : "false"),
+                "bin=" + binDays,
                 "group=" + encodeURIComponent(currentGroup),
                 "obj=" + encodeURIComponent(objName),
             ];
@@ -1130,7 +1153,7 @@ function writeHash() {{
     const parts = [
         "mode=" + encodeURIComponent(currentMode),
         "snr=" + (filterSNR ? "true" : "false"),
-        "bin=" + (binnedOnly ? "true" : "false"),
+        "bin=" + binDays,
         "group=" + encodeURIComponent(currentGroup),
     ];
     // keep a focused object (set by a shared link) when only the view controls change
@@ -1147,8 +1170,10 @@ function applyHashState() {{
     if (p.mode && VALID_MODES.has(p.mode)) currentMode = p.mode;
     if (p.snr === "true") filterSNR = true;
     else if (p.snr === "false") filterSNR = false;
-    if (p.bin === "true") binnedOnly = true;
-    else if (p.bin === "false") binnedOnly = false;
+    // "true"/"false": links from the earlier two-state toggle
+    if (p.bin === "true") binDays = 1;
+    else if (p.bin === "false") binDays = 0;
+    else if (p.bin && BIN_CHOICES.includes(Number(p.bin))) binDays = Number(p.bin);
     if (p.group && VALID_GROUPS.has(p.group)) currentGroup = p.group;
 
     // Sync button active states
@@ -1159,7 +1184,7 @@ function applyHashState() {{
         b.classList.toggle("active", (b.dataset.snr === "true") === filterSNR);
     }});
     document.querySelectorAll("#bin-toggle .toggle-btn").forEach(b => {{
-        b.classList.toggle("active", (b.dataset.bin === "true") === binnedOnly);
+        b.classList.toggle("active", Number(b.dataset.bin) === binDays);
     }});
     document.querySelectorAll("#group-tabs .tab-btn").forEach(b => {{
         b.classList.toggle("active", b.dataset.group === currentGroup);

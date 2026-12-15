@@ -1,15 +1,15 @@
 {
  "atlas": {
-  "newest_epoch_mjd": 61387.60946,
-  "last_success_utc": "2026-12-13T20:57:06Z"
+  "newest_epoch_mjd": 61388.62666,
+  "last_success_utc": "2026-12-15T00:08:57Z"
  },
  "rubin_alerts": {
   "newest_epoch_mjd": 61343.08006,
-  "last_success_utc": "2026-12-13T20:39:19Z"
+  "last_success_utc": "2026-12-14T23:58:31Z"
  },
  "ztf_alerts": {
-  "newest_epoch_mjd": 61387.26797,
-  "last_success_utc": "2026-12-13T20:39:19Z"
+  "newest_epoch_mjd": 61388.23296,
+  "last_success_utc": "2026-12-14T23:58:31Z"
  },
  "ztf_fps": {
   "newest_epoch_mjd": 61318.30359

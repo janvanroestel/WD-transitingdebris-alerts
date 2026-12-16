@@ -3,10 +3,10 @@
   "last_query_mjd": 61386.88857
  },
  "SDSSJ0107+2107": {
-  "last_query_mjd": 61390.07353
+  "last_query_mjd": 61390.68799
  },
  "WD1054-226": {
-  "last_query_mjd": 61390.07357
+  "last_query_mjd": 61390.68802
  },
  "WD1145+017": {
   "last_query_mjd": 61386.88856
@@ -18,37 +18,37 @@
   "last_query_mjd": 61390.0736
  },
  "WDJ0923+7326": {
-  "last_query_mjd": 61390.07356
+  "last_query_mjd": 61390.68801
  },
  "WDJ1013-0427": {
-  "last_query_mjd": 61390.07357
+  "last_query_mjd": 61390.68802
  },
  "WDJ1650+1443": {
   "last_query_mjd": 61378.27575
  },
  "ZTFJ0015+3038": {
-  "last_query_mjd": 61390.07349
+  "last_query_mjd": 61390.68797
  },
  "ZTFJ0139+5245": {
-  "last_query_mjd": 61390.07353
+  "last_query_mjd": 61390.688
  },
  "ZTFJ0313+5206": {
-  "last_query_mjd": 61390.0735
+  "last_query_mjd": 61390.68798
  },
  "ZTFJ0328-1219": {
-  "last_query_mjd": 61390.07354
+  "last_query_mjd": 61390.688
  },
  "ZTFJ0347-1802": {
-  "last_query_mjd": 61390.07355
+  "last_query_mjd": 61390.68801
  },
  "ZTFJ0436+5728": {
-  "last_query_mjd": 61390.07351
+  "last_query_mjd": 61390.68798
  },
  "ZTFJ0923+4236": {
-  "last_query_mjd": 61390.07355
+  "last_query_mjd": 61390.68801
  },
  "ZTFJ1302+1650": {
-  "last_query_mjd": 61390.0736
+  "last_query_mjd": 61390.68803
  },
  "ZTFJ1944-2451": {
   "last_query_mjd": 61378.27567
@@ -57,6 +57,6 @@
   "last_query_mjd": 61390.07351
  },
  "ZTFJ2327+0019": {
-  "last_query_mjd": 61390.07352
+  "last_query_mjd": 61390.68799
  }
 }

@@ -1,1 +1,110 @@
-[]
+[
+ {
+  "name": "ZTFJ0015+3038",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ0015+3038_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606801/",
+  "submitted_mjd": 61402.63309122692
+ },
+ {
+  "name": "ZTFJ0313+5206",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ0313+5206_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606802/",
+  "submitted_mjd": 61402.63309645775
+ },
+ {
+  "name": "ZTFJ0436+5728",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ0436+5728_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606803/",
+  "submitted_mjd": 61402.63310098276
+ },
+ {
+  "name": "ZTFJ1946+5543",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ1946+5543_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606804/",
+  "submitted_mjd": 61402.63310707181
+ },
+ {
+  "name": "ZTFJ2327+0019",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ2327+0019_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606805/",
+  "submitted_mjd": 61402.633111240524
+ },
+ {
+  "name": "SDSSJ0107+2107",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/SDSSJ0107+2107_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606806/",
+  "submitted_mjd": 61402.63311505037
+ },
+ {
+  "name": "ZTFJ0139+5245",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ0139+5245_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606807/",
+  "submitted_mjd": 61402.633120186416
+ },
+ {
+  "name": "ZTFJ0328-1219",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ0328-1219_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606809/",
+  "submitted_mjd": 61402.63312468603
+ },
+ {
+  "name": "ZTFJ0347-1802",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ0347-1802_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606810/",
+  "submitted_mjd": 61402.63312935094
+ },
+ {
+  "name": "ZTFJ0923+4236",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ0923+4236_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606811/",
+  "submitted_mjd": 61402.63313381643
+ },
+ {
+  "name": "WDJ0923+7326",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/WDJ0923+7326_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606812/",
+  "submitted_mjd": 61402.63313834519
+ },
+ {
+  "name": "WDJ1013-0427",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/WDJ1013-0427_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606813/",
+  "submitted_mjd": 61402.63314289336
+ },
+ {
+  "name": "WD1054-226",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/WD1054-226_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606814/",
+  "submitted_mjd": 61402.6331473394
+ },
+ {
+  "name": "WD1145+017",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/WD1145+017_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606815/",
+  "submitted_mjd": 61402.63315179588
+ },
+ {
+  "name": "SBSS1232+563",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/SBSS1232+563_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606816/",
+  "submitted_mjd": 61402.63315631026
+ },
+ {
+  "name": "WD1237+5937",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/WD1237+5937_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606817/",
+  "submitted_mjd": 61402.63316076025
+ },
+ {
+  "name": "ZTFJ1302+1650",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/ZTFJ1302+1650_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606818/",
+  "submitted_mjd": 61402.633165525986
+ },
+ {
+  "name": "WD1944+4557",
+  "path": "/home/runner/work/WD-transitingdebris-alerts/WD-transitingdebris-alerts/data/atlas_raw/WD1944+4557_diff.txt",
+  "url": "https://fallingstar-data.com/forcedphot/queue/5606819/",
+  "submitted_mjd": 61402.633171482885
+ }
+]
